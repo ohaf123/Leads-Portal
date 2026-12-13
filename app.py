@@ -10,8 +10,8 @@ st.title("🌍 Worldwide B2B Deep Lead Portal")
 st.markdown("Instant extraction of live business contacts, emails, social profiles, and leadership pages **worldwide**.")
 
 c1, c2 = st.columns(2)
-city_input = c1.text_input("📍 City Name (One city at a time for instant results)", placeholder="e.g., Houston, Austin, Dallas, London, Islamabad")
-industry = c2.text_input("🏢 Industry / Keyword", placeholder="e.g., health, dental, restaurant, clinic, software, hotel, bank")
+city_input = c1.text_input("📍 City Name (e.g., Houston, Austin, London, Islamabad)", placeholder="e.g., Houston")
+industry = c2.text_input("🏢 Industry / Keyword", placeholder="e.g., health, dental, clinic, restaurant, hotel, bank, software")
 
 with st.expander("⚙️ Speed & Filter Settings", expanded=True):
     col_a, col_b = st.columns(2)
@@ -31,22 +31,27 @@ def extract_contacts(text, emails, phones):
         if '.' not in ph and not re.match(r'^20\d{2}-\d{2}-\d{2}', ph.strip()):
             phones.add(ph.strip())
 
-def get_city_box(city_name):
-    r = requests.get("https://openstreetmap.org", params={'q': city_name, 'format': 'json', 'limit': 1}, headers={'User-Agent': 'GlobalLeadPortal/1.0'}, timeout=10)
-    data = r.json()
-    return data[0]['boundingbox'] if data else None
+def get_city_coords(city_name):
+    try:
+        r = requests.get("https://open-meteo.com", params={'name': city_name, 'count': 1, 'format': 'json'}, timeout=10)
+        res = r.json().get('results', [])
+        if res:
+            return res[0]['latitude'], res[0]['longitude'], res[0]['name']
+    except Exception:
+        pass
+    return None, None, city_name
 
 def fetch_businesses(city_name, kw):
-    bb = get_city_box(city_name)
-    if not bb:
-        return []
-    south, north, west, east = bb[0], bb[1], bb[2], bb[3]
-    q = f'[out:json][timeout:20];(nwr["name"]["amenity"~"{kw}",i]({south},{west},{north},{east});nwr["name"]["shop"~"{kw}",i]({south},{west},{north},{east});nwr["name"]["office"~"{kw}",i]({south},{west},{north},{east});nwr["name"]["healthcare"~"{kw}",i]({south},{west},{north},{east});nwr["name"]["name"~"{kw}",i]({south},{west},{north},{east}););out center 80;'
+    lat, lon, resolved_name = get_city_coords(city_name)
+    if lat is None:
+        return [], resolved_name
+    r_m = 20000
+    q = f'[out:json][timeout:20];(nwr["name"]["amenity"~"{kw}",i](around:{r_m},{lat},{lon});nwr["name"]["shop"~"{kw}",i](around:{r_m},{lat},{lon});nwr["name"]["office"~"{kw}",i](around:{r_m},{lat},{lon});nwr["name"]["healthcare"~"{kw}",i](around:{r_m},{lat},{lon});nwr["name"]["name"~"{kw}",i](around:{r_m},{lat},{lon}););out center 80;'
     found = {}
     for server in ["https://overpass-api.de", "https://kumi.systems"]:
         try:
             r = requests.post(server, data={'data': q}, timeout=20)
-            if r.status_code == 200:
+            if r.status_code == 200 and r.text.strip().startswith('{'):
                 for el in r.json().get('elements', []):
                     t = el.get('tags', {})
                     nm = t.get('name', '').strip()
@@ -60,7 +65,7 @@ def fetch_businesses(city_name, kw):
                     break
         except Exception:
             continue
-    return list(found.values())
+    return list(found.values()), resolved_name
 
 if st.button("🚀 Extract Leads Fast", type="primary", use_container_width=True):
     if not city_input.strip() or not industry.strip():
@@ -69,12 +74,13 @@ if st.button("🚀 Extract Leads Fast", type="primary", use_container_width=True
         city, kw = city_input.strip(), industry.strip().split()[0]
         status = st.empty()
         status.info(f"⚡ Step 1/2: Locating **{city}** & pulling live **{kw}** businesses...")
-        items = fetch_businesses(city, kw)[:max_leads]
+        raw_items, real_city = fetch_businesses(city, kw)
+        items = raw_items[:max_leads]
 
         if not items:
-            st.error(f"No businesses found for '{kw}' in '{city}'. Try a major city (e.g., Houston, Austin, London, Islamabad) and a core word (e.g., health, dental, clinic, restaurant, hotel).")
+            st.error(f"No businesses found for '{kw}' in '{real_city}'. Check city spelling (e.g., Houston, Austin, London, Islamabad) and try a clear industry word (e.g., health, dental, clinic, restaurant, hotel).")
         else:
-            status.info(f"🕵️ Step 2/2: Deep-crawling {len(items)} business websites in parallel (~8 seconds)...")
+            status.info(f"🕵️ Step 2/2: Deep-crawling {len(items)} businesses in **{real_city}** (~8 seconds)...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
 
             def enrich(b):
@@ -107,7 +113,7 @@ if st.button("🚀 Extract Leads Fast", type="primary", use_container_width=True
                                 except Exception: pass
                     except Exception:
                         pass
-                return {'Business Name': name, 'City': city, 'Address': b['addr'] or 'N/A', 'Website': url or 'N/A', 'Phone': list(phones)[0] if phones else 'N/A', 'Emails': ', '.join(list(emails)[:3]) if emails else 'N/A', 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / Leadership Page': team}
+                return {'Business Name': name, 'City': real_city, 'Address': b['addr'] or 'N/A', 'Website': url or 'N/A', 'Phone': list(phones)[0] if phones else 'N/A', 'Emails': ', '.join(list(emails)[:3]) if emails else 'N/A', 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / Leadership Page': team}
 
             with ThreadPoolExecutor(max_workers=12) as ex:
                 results = list(ex.map(enrich, items))
@@ -116,6 +122,6 @@ if st.button("🚀 Extract Leads Fast", type="primary", use_container_width=True
             df = pd.DataFrame(results)
             if hide_empty and not df.empty:
                 df = df[(df['Emails'] != 'N/A') | (df['Phone'] != 'N/A') | (df['LinkedIn'] != 'N/A') | (df['Instagram'] != 'N/A') | (df['Facebook'] != 'N/A')]
-            st.success(f"⚡ Done in seconds! Extracted {len(df)} verified leads:")
+            st.success(f"⚡ Done in seconds! Extracted {len(df)} verified leads in {real_city}:")
             st.dataframe(df, use_container_width=True)
-            st.download_button("📥 Download CSV Spreadsheet", df.to_csv(index=False).encode('utf-8'), f"{city}_{kw}_leads.csv".replace(" ", "_"), "text/csv", type="primary")
+            st.download_button("📥 Download CSV Spreadsheet", df.to_csv(index=False).encode('utf-8'), f"{real_city}_{kw}_leads.csv".replace(" ", "_"), "text/csv", type="primary")
