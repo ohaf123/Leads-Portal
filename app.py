@@ -10,22 +10,20 @@ st.set_page_config(page_title="Global B2B Lead Portal", page_icon="🌍", layout
 st.title("🌍 Worldwide B2B Deep Lead Portal")
 st.markdown("Extract live business data, full emails, social profiles, and leadership details across **any industry and location** worldwide.")
 
-col1, col2 = st.columns(2)
-with col1:
-    location_input = st.text_input("📍 Location (City, State, Country)", placeholder="e.g., Houston TX, Texas, London UK, Islamabad")
-with col2:
-    industry = st.text_input("🏢 Industry / Taxonomy", placeholder="e.g., home care agency, dentist, marketing agency, software house")
+c1, c2 = st.columns(2)
+location_input = c1.text_input("📍 Location (City, State, Country)", placeholder="e.g., Houston TX, Texas, London UK, Islamabad")
+industry = c2.text_input("🏢 Industry / Taxonomy", placeholder="e.g., home care agency, dentist, marketing agency, software house")
 
 with st.expander("⚙️ Advanced Search Options"):
     find_founders = st.checkbox("Deep Search: Hunt Founder/CEO + Missing Socials via Web Search", value=True)
     max_per_city = st.slider("Max results per city scan", 20, 60, 35)
 
 STATE_CITIES = {
-    'texas': ['Houston TX', 'San Antonio TX', 'Dallas TX', 'Austin TX', 'Fort Worth TX', 'El Paso TX', 'Arlington TX', 'Plano TX', 'Frisco TX', 'McKinney TX'],
+    'texas': ['Houston TX', 'San Antonio TX', 'Dallas TX', 'Austin TX', 'Fort Worth TX', 'El Paso TX', 'Arlington TX', 'Plano TX'],
     'florida': ['Jacksonville FL', 'Miami FL', 'Tampa FL', 'Orlando FL', 'St Petersburg FL', 'Tallahassee FL', 'Fort Lauderdale FL'],
-    'california': ['Los Angeles CA', 'San Diego CA', 'San Jose CA', 'San Francisco CA', 'Fresno CA', 'Sacramento CA', 'Oakland CA'],
+    'california': ['Los Angeles CA', 'San Diego CA', 'San Jose CA', 'San Francisco CA', 'Fresno CA', 'Sacramento CA'],
     'new york': ['New York NY', 'Buffalo NY', 'Rochester NY', 'Yonkers NY', 'Syracuse NY', 'Albany NY'],
-    'uk': ['London UK', 'Birmingham UK', 'Manchester UK', 'Glasgow UK', 'Liverpool UK', 'Leeds UK', 'Bristol UK'],
+    'uk': ['London UK', 'Birmingham UK', 'Manchester UK', 'Glasgow UK', 'Liverpool UK', 'Leeds UK'],
     'pakistan': ['Islamabad Pakistan', 'Lahore Pakistan', 'Karachi Pakistan', 'Rawalpindi Pakistan', 'Faisalabad Pakistan']
 }
 
@@ -43,22 +41,14 @@ BLOCKED = [
 EMAIL_RE = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}')
 PHONE_RE = re.compile(r'\+?\d[\d\s().-]{7,16}\d')
 
-def valid_email(em):
-    em = em.lower().strip()
-    if '@' not in em or em.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')):
-        return False
-    local = em.split('@')[0]
-    if len(local) > 25 and re.fullmatch(r'[0-9a-f]+', local):
-        return False
-    return not any(b in em for b in ['sentry.io', 'example.com', 'wixpress.com', 'domain.com', 'email.com', 'yourname'])
-
 def extract_contacts(text, emails, phones):
     for em in EMAIL_RE.findall(text):
-        if valid_email(em):
-            emails.add(em.lower())
+        e = em.lower().strip()
+        if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry.io', 'example.com', 'wixpress.com', 'domain.com', 'email.com']):
+            if not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])):
+                emails.add(e)
     for ph in PHONE_RE.findall(text):
-        digits = re.sub(r'\D', '', ph)
-        if 10 <= len(digits) <= 13:
+        if 10 <= len(re.sub(r'\D', '', ph)) <= 13:
             phones.add(ph.strip())
 
 if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width=True):
@@ -66,29 +56,21 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
         st.warning("Please enter both a Location and an Industry!")
     else:
         loc_low = location_input.strip().lower()
+        cities = STATE_CITIES.get(loc_low, [c.strip() for c in location_input.split(',') if c.strip()] if ',' in location_input else [location_input.strip()])
         if loc_low in STATE_CITIES:
-            cities = STATE_CITIES[loc_low]
             st.info(f"🗺️ Auto-sliced **{location_input}** into **{len(cities)} major cities**!")
-        elif ',' in location_input:
-            cities = [c.strip() for c in location_input.split(',') if c.strip()]
-        else:
-            cities = [location_input.strip()]
 
-        sites = {}
-        bar = st.progress(0)
-        status = st.empty()
-
+        sites, bar, status = {}, st.progress(0), st.empty()
         for i, city in enumerate(cities):
             status.text(f"🔍 Scanning {city} for '{industry}' ({i+1}/{len(cities)})...")
             for pat in ['"{ind}" "{c}" "contact"', '"{ind}" "{c}" "@"', '"{ind}" "{c}" "about us"']:
                 try:
                     with DDGS() as ddgs:
                         for r in ddgs.text(pat.format(ind=industry.strip(), c=city), max_results=max_per_city):
-                            url, body = r.get('href', ''), r.get('body', '')
-                            title = r.get('title', '').split('|')[0].split('-')[0].strip()
+                            url, title = r.get('href', ''), r.get('title', '').split('|')[0].split('-')[0].strip()
                             dom = urlparse(url).netloc.lower().replace('www.', '')
                             if dom and not any(b in dom for b in BLOCKED) and dom not in sites:
-                                sites[dom] = {'name': title, 'url': f"{urlparse(url).scheme}://{urlparse(url).netloc}", 'city': city, 'snip': body}
+                                sites[dom] = {'name': title, 'url': f"{urlparse(url).scheme}://{urlparse(url).netloc}", 'city': city, 'snip': r.get('body', '')}
                     time.sleep(0.7)
                 except Exception:
                     time.sleep(1.5)
@@ -106,7 +88,6 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
                 emails, phones = set(), set()
                 li, ig, fb, th, team = 'N/A', 'N/A', 'N/A', 'N/A', 'N/A'
                 extract_contacts(info['snip'], emails, phones)
-
                 pages = [url]
                 try:
                     res = requests.get(url, headers=hdrs, timeout=7)
@@ -119,30 +100,21 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
                         for a in soup.find_all('a', href=True):
                             h = a['href'].strip()
                             if h.lower().startswith('mailto:'):
-                                m = h.split(':', 1)[1].split('?')[0].strip()
-                                if valid_email(m):
-                                    emails.add(m.lower())
+                                extract_contacts(h.split(':', 1)[1].split('?')[0], emails, phones)
                             elif h.lower().startswith('tel:'):
                                 phones.add(h.split(':', 1)[1].strip())
                             full = urljoin(url, h)
                             low = full.lower()
                             if any(k in low for k in ['contact', 'about', 'team']) and len(pages) < 3 and dom in low and full not in pages:
                                 pages.append(full)
-                            if 'linkedin.com' in low and li == 'N/A':
-                                li = full
-                            elif 'instagram.com' in low and ig == 'N/A':
-                                ig = full
-                            elif 'facebook.com' in low and fb == 'N/A':
-                                fb = full
-                            elif 'threads.net' in low and th == 'N/A':
-                                th = full
-                            elif any(w in low for w in ['team', 'about', 'leadership', 'founder']) and team == 'N/A':
-                                team = full
+                            if 'linkedin.com' in low and li == 'N/A': li = full
+                            elif 'instagram.com' in low and ig == 'N/A': ig = full
+                            elif 'facebook.com' in low and fb == 'N/A': fb = full
+                            elif 'threads.net' in low and th == 'N/A': th = full
+                            elif any(w in low for w in ['team', 'about', 'leadership', 'founder']) and team == 'N/A': team = full
                         for pg in pages:
-                            try:
-                                extract_contacts(requests.get(pg, headers=hdrs, timeout=5).text, emails, phones)
-                            except Exception:
-                                pass
+                            try: extract_contacts(requests.get(pg, headers=hdrs, timeout=5).text, emails, phones)
+                            except Exception: pass
                 except Exception:
                     pass
 
@@ -153,22 +125,26 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
                             if 'N/A' in (li, ig, fb):
                                 for sh in ddgs.text(f'"{name}" "{city_tag}" (site:linkedin.com OR site:instagram.com OR site:facebook.com)', max_results=4):
                                     su = sh.get('href', '')
-                                    if 'linkedin.com' in su.lower() and li == 'N/A':
-                                        li = su
-                                    elif 'instagram.com' in su.lower() and ig == 'N/A':
-                                        ig = su
-                                    elif 'facebook.com' in su.lower() and fb == 'N/A':
-                                        fb = su
+                                    if 'linkedin.com' in su.lower() and li == 'N/A': li = su
+                                    elif 'instagram.com' in su.lower() and ig == 'N/A': ig = su
+                                    elif 'facebook.com' in su.lower() and fb == 'N/A': fb = su
                             if not emails:
                                 for eh in ddgs.text(f'"{dom}" "@{dom}"', max_results=2):
                                     extract_contacts(eh.get('body', ''), emails, phones)
-                            ph = list(ddgs.text(f'"{name}" (Founder OR CEO OR Owner) site:https://linkedin.com', max_results=1))
-                            if ph and 'https://linkedin.com' in ph[0].get('href', ''):
+                            ph = list(ddgs.text(f'"{name}" (Founder OR CEO OR Owner) site:linkedin.com', max_results=1))
+                            if ph and 'linkedin.com' in ph[0].get('href', ''):
                                 alt = f"{ph[0]['title'].split('-')[0].strip()} | {ph[0]['href']}"
                     except Exception:
                         pass
 
-                return {
-                    'Business Name': name, 'Location': city_tag, 'Website': url,
-                    'Phone': list(phones)[0] if phones else 'N/A',
-                    'Emails': ', '.join(list(emails)[:3]) if emails else 'N/A',
+                return {'Business Name': name, 'Location': city_tag, 'Website': url, 'Phone': list(phones)[0] if phones else 'N/A', 'Emails': ', '.join(list(emails)[:3]) if emails else 'N/A', 'Alt Person (Founder/CEO)': alt, 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team Page': team}
+
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                results = list(ex.map(scrape, sites.items()))
+
+            bar.progress(1.0)
+            status.empty()
+            df = pd.DataFrame(results)
+            st.success(f"🎉 Extracted {len(df)} unique enriched businesses!")
+            st.dataframe(df, use_container_width=True)
+            st.download_button("📥 Download Complete CSV Spreadsheet", df.to_csv(index=False).encode('utf-8'), f"{location_input}_{industry}_leads.csv".replace(" ", "_"), "text/csv", type="primary")
