@@ -51,9 +51,8 @@ def extract_contacts(text, emails, phones):
             if not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])):
                 emails.add(e)
     for ph in PHONE_RE.findall(text):
-        clean_p = ph.strip()
-        if '.' not in clean_p and not re.match(r'^20\d{2}-\d{2}-\d{2}', clean_p):
-            phones.add(clean_p)
+        if '.' not in ph and not re.match(r'^20\d{2}-\d{2}-\d{2}', ph.strip()):
+            phones.add(ph.strip())
 
 if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width=True):
     if not location_input.strip() or not industry.strip():
@@ -103,14 +102,11 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
                                 name = t
                         for a in soup.find_all('a', href=True):
                             h = a['href'].strip()
-                            if h.lower().startswith('mailto:'):
-                                extract_contacts(h.split(':', 1)[1].split('?')[0], emails, phones)
-                            elif h.lower().startswith('tel:'):
-                                extract_contacts(h.split(':', 1)[1], emails, phones)
+                            if h.lower().startswith('mailto:'): extract_contacts(h.split(':', 1)[1].split('?')[0], emails, phones)
+                            elif h.lower().startswith('tel:'): extract_contacts(h.split(':', 1)[1], emails, phones)
                             full = urljoin(url, h)
                             low = full.lower()
-                            if any(k in low for k in ['contact', 'about', 'team']) and len(pages) < 3 and dom in low and full not in pages:
-                                pages.append(full)
+                            if any(k in low for k in ['contact', 'about', 'team']) and len(pages) < 3 and dom in low and full not in pages: pages.append(full)
                             if 'linkedin.com' in low and li == 'N/A': li = full
                             elif 'instagram.com' in low and ig == 'N/A': ig = full
                             elif 'facebook.com' in low and fb == 'N/A': fb = full
@@ -133,11 +129,9 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
                                     elif 'instagram.com' in su.lower() and ig == 'N/A': ig = su
                                     elif 'facebook.com' in su.lower() and fb == 'N/A': fb = su
                             if not emails:
-                                for eh in ddgs.text(f'"{dom}" "@{dom}"', max_results=2):
-                                    extract_contacts(eh.get('body', ''), emails, phones)
+                                for eh in ddgs.text(f'"{dom}" "@{dom}"', max_results=2): extract_contacts(eh.get('body', ''), emails, phones)
                             ph = list(ddgs.text(f'"{name}" (Founder OR CEO OR Owner) site:linkedin.com', max_results=1))
-                            if ph and 'linkedin.com' in ph[0].get('href', ''):
-                                alt = f"{ph[0]['title'].split('-')[0].strip()} | {ph[0]['href']}"
+                            if ph and 'linkedin.com' in ph[0].get('href', ''): alt = f"{ph[0]['title'].split('-')[0].strip()} | {ph[0]['href']}"
                     except Exception:
                         pass
 
@@ -150,3 +144,4 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
             status.empty()
             df = pd.DataFrame(results)
             if hide_empty and not df.empty:
+                df = df[(df['Emails'] != 'N/A') | (df['Phone'] != 'N/A') | (df['LinkedIn'] != 'N/A') | (df['Instagram'] != 'N/A') | (df['Facebook'] != 'N/A')]
