@@ -1,9 +1,23 @@
 """Data Hunter. Runs original_app.py with the new design and Google lookup added."""
 import re
 from pathlib import Path
+import streamlit as st
 
-_path = Path(__file__).parent / "original_app.py"
-_src = _path.read_text(encoding="utf-8")
+def _find_original():
+    """Return the file holding your original code, whatever it is named."""
+    me = Path(__file__).resolve()
+    for f in sorted(me.parent.iterdir()):
+        if f.is_file() and f.resolve() != me:
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            if "def deep_enrich_business" in text and "st.set_page_config" in text:
+                return f, text
+    return None, ""
+
+_path, _src = _find_original()
+if _path is None:
+    st.error("Your original code is not in this GitHub project yet. "
+             "Add it back as a file named original_app.py, then refresh.")
+    st.stop()
 
 def _change(pattern, new):
     global _src
