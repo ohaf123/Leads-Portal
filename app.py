@@ -12,13 +12,13 @@ import time
 # PAGE CONFIGURATION
 # ==========================================
 st.set_page_config(
-    page_title="The Home of Data | B2B Lead Intelligence",
+    page_title="The Home of Data | Live B2B Search & Deep Scraper",
     page_icon="🌐",
     layout="wide"
 )
 
 # ==========================================
-# HIGH-DENSITY COMMERCIAL HUB SLICER (20-25 HUBS PER STATE/COUNTRY)
+# HIGH-DENSITY COMMERCIAL HUB SLICER
 # ==========================================
 LOCATION_HUBS = {
     "texas": [
@@ -144,24 +144,27 @@ LOCATION_HUBS = {
     ]
 }
 
-# Sub-districts to expand single-city searches so small locations also yield 100-300+ leads
 CITY_ZONES = [
     "", "Downtown", "North", "South", "East", "West", "Central", "Metro Area"
 ]
 
-BLOCKED_DOMAINS = {
-    "yelp.com", "yellowpages.com", "zoominfo.com", "apollo.io", "lusha.com",
-    "clutch.co", "linkedin.com", "facebook.com", "instagram.com", "twitter.com",
-    "x.com", "threads.net", "youtube.com", "tiktok.com", "pinterest.com",
-    "glassdoor.com", "indeed.com", "bbb.org", "mapquest.com", "foursquare.com",
-    "tripadvisor.com", "crunchbase.com", "dnb.com", "opencorporates.com",
-    "wikipedia.org", "reddit.com", "quora.com", "medium.com", "goodfirms.co",
-    "upcity.com", "expertise.com", "thumbtack.com", "angi.com", "homeadvisor.com",
-    "healthgrades.com", "zocdoc.com", "webmd.com", "care.com", "caring.com",
-    "aplaceformom.com", "senioradvisor.com", "google.com", "bing.com", "yahoo.com",
-    "yellowbook.com", "superpages.com", "manta.com", "whitepages.com", "spokeo.com",
-    "alignable.com", "nextdoor.com", "chamberofcommerce.com", "bizapedia.com",
-    "opencorporates.com", "dnb.com", "bloomberg.com", "reuters.com", "forbes.com"
+# Non-business sites & pure lead brokers to ignore, while allowing public directory snippets to feed us business names/websites
+NON_BUSINESS_DOMAINS = {
+    "zoominfo.com", "apollo.io", "lusha.com", "linkedin.com", "facebook.com",
+    "instagram.com", "twitter.com", "x.com", "threads.net", "youtube.com",
+    "tiktok.com", "pinterest.com", "glassdoor.com", "indeed.com", "wikipedia.org",
+    "reddit.com", "quora.com", "medium.com", "google.com", "bing.com", "yahoo.com"
+}
+
+DIRECTORY_DOMAINS = {
+    "yelp.com", "yellowpages.com", "clutch.co", "bbb.org", "mapquest.com",
+    "foursquare.com", "tripadvisor.com", "crunchbase.com", "dnb.com",
+    "opencorporates.com", "goodfirms.co", "upcity.com", "expertise.com",
+    "thumbtack.com", "angi.com", "homeadvisor.com", "healthgrades.com",
+    "zocdoc.com", "care.com", "caring.com", "aplaceformom.com",
+    "senioradvisor.com", "yellowbook.com", "superpages.com", "manta.com",
+    "whitepages.com", "alignable.com", "chamberofcommerce.com", "bizapedia.com",
+    "bloomberg.com", "forbes.com"
 }
 
 HEADERS = {
@@ -196,7 +199,7 @@ def parse_and_slice_query(raw_query: str):
         return raw_query, [raw_query], "Custom Query", False
 
 # ==========================================
-# DISCOVERY ENGINE 1: OPENSTREETMAP + OPEN-METEO
+# SOURCE 1: OPENSTREETMAP + OPEN-METEO LIVE MAP DIRECTORY
 # ==========================================
 def discover_osm_leads(niche: str, hubs: list, max_hubs: int = 12):
     osm_leads = {}
@@ -210,28 +213,27 @@ def discover_osm_leads(niche: str, hubs: list, max_hubs: int = 12):
             geo_res = requests.get(
                 "https://geocoding-api.open-meteo.com/v1/search",
                 params={"name": city_only, "count": 1, "language": "en", "format": "json"},
-                timeout=8
+                timeout=6
             ).json()
             if not geo_res.get("results"):
                 return local_results
             lat = geo_res["results"][0]["latitude"]
             lon = geo_res["results"][0]["longitude"]
 
-            # Pull all named entities with a website OR phone OR social tag in a 25km radius
             overpass_query = f"""
-            [out:json][timeout:18];
+            [out:json][timeout:14];
             (
               node(around:25000,{lat},{lon})["name"]["website"];
               way(around:25000,{lat},{lon})["name"]["website"];
               node(around:25000,{lat},{lon})["name"]["contact:website"];
               way(around:25000,{lat},{lon})["name"]["contact:website"];
             );
-            out center 500;
+            out center 400;
             """
             ov_res = requests.post(
                 "https://overpass-api.de/api/interpreter",
                 data={"data": overpass_query},
-                timeout=20
+                timeout=15
             ).json()
 
             for el in ov_res.get("elements", []):
@@ -249,7 +251,7 @@ def discover_osm_leads(niche: str, hubs: list, max_hubs: int = 12):
                     website = "https://" + website
                 parsed_w = urlparse(website)
                 domain = parsed_w.netloc.lower().replace("www.", "")
-                if not domain or "." not in domain or any(b in domain for b in BLOCKED_DOMAINS):
+                if not domain or "." not in domain or any(b in domain for b in NON_BUSINESS_DOMAINS | DIRECTORY_DOMAINS):
                     continue
 
                 local_results[domain] = {
@@ -257,17 +259,19 @@ def discover_osm_leads(niche: str, hubs: list, max_hubs: int = 12):
                     "Website": f"{parsed_w.scheme}://{parsed_w.netloc}",
                     "Domain": domain,
                     "Hub": hub,
-                    "OSM Phone": tags.get("phone") or tags.get("contact:phone") or "",
-                    "OSM Email": tags.get("email") or tags.get("contact:email") or "",
-                    "OSM Facebook": tags.get("contact:facebook") or tags.get("facebook") or "",
-                    "OSM Instagram": tags.get("contact:instagram") or tags.get("instagram") or "",
-                    "OSM LinkedIn": tags.get("contact:linkedin") or tags.get("linkedin") or ""
+                    "Source": "Live Map Directory",
+                    "Seed Phone": tags.get("phone") or tags.get("contact:phone") or "",
+                    "Seed Email": tags.get("email") or tags.get("contact:email") or "",
+                    "Seed Facebook": tags.get("contact:facebook") or tags.get("facebook") or "",
+                    "Seed Instagram": tags.get("contact:instagram") or tags.get("instagram") or "",
+                    "Seed LinkedIn": tags.get("contact:linkedin") or tags.get("linkedin") or "",
+                    "Snippet": ""
                 }
         except Exception:
             pass
         return local_results
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=8) as ex:
         futures = [ex.submit(fetch_hub_osm, h) for h in hubs[:max_hubs]]
         for f in as_completed(futures):
             osm_leads.update(f.result())
@@ -275,19 +279,19 @@ def discover_osm_leads(niche: str, hubs: list, max_hubs: int = 12):
     return osm_leads
 
 # ==========================================
-# DISCOVERY ENGINE 2: HIGH-VOLUME DUCKDUCKGO WEB DISCOVERY
+# SOURCE 2: PARALLEL LIVE SEARCH ENGINE + PUBLIC DIRECTORY HARVESTER
 # ==========================================
-def discover_ddg_leads(niche: str, hubs: list, target_count: int = 1000):
-    ddg_leads = {}
+def discover_web_and_directories(niche: str, hubs: list, target_count: int = 1000):
+    web_leads = {}
+    directory_pages = []
+
     query_templates = [
         "{niche} {hub}",
         "{niche} in {hub}",
-        "{niche} {hub} contact us",
-        "{niche} {hub} about us",
+        "{niche} {hub} contact email phone",
         "best {niche} {hub}",
         "{niche} services {hub}",
-        "{niche} company {hub}",
-        "licensed {niche} {hub}"
+        "{niche} company {hub}"
     ]
 
     all_queries = []
@@ -295,51 +299,112 @@ def discover_ddg_leads(niche: str, hubs: list, target_count: int = 1000):
         for hub in hubs:
             all_queries.append((hub, tpl.format(niche=niche, hub=hub)))
 
-    # Cap total search calls sensibly so Streamlit doesn't time out while still harvesting 1,000+ domains
-    max_queries = min(len(all_queries), 55 if target_count >= 500 else 28)
+    max_queries = min(len(all_queries), 45 if target_count >= 500 else 24)
 
-    with DDGS() as ddgs:
-        for hub, q in all_queries[:max_queries]:
-            if len(ddg_leads) >= target_count:
+    def run_ddg_query(hub_and_q):
+        hub, q = hub_and_q
+        hits = []
+        try:
+            with DDGS() as ddgs:
+                hits = list(ddgs.text(q, max_results=30))
+        except Exception:
+            pass
+        return hub, hits
+
+    # Run search queries concurrently in small batches for speed without rate-limit bans
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        futures = [executor.submit(run_ddg_query, item) for item in all_queries[:max_queries]]
+        for future in as_completed(futures):
+            if len(web_leads) >= target_count:
                 break
-            try:
-                results = list(ddgs.text(q, max_results=30))
-                for r in results:
-                    href = r.get("href", "")
-                    title = r.get("title", "")
-                    if not href.startswith("http"):
-                        continue
-                    parsed = urlparse(href)
-                    domain = parsed.netloc.lower().replace("www.", "")
-                    if not domain or "." not in domain:
-                        continue
-                    if any(b in domain for b in BLOCKED_DOMAINS):
-                        continue
-                    if any(domain.endswith(ext) for ext in [".gov", ".edu", ".mil"]):
-                        continue
+            hub, results = future.result()
+            for r in results:
+                href = r.get("href", "")
+                title = r.get("title", "")
+                body = r.get("body", "")
+                if not href.startswith("http"):
+                    continue
+                parsed = urlparse(href)
+                domain = parsed.netloc.lower().replace("www.", "")
+                if not domain or "." not in domain:
+                    continue
+                if any(b in domain for b in NON_BUSINESS_DOMAINS):
+                    continue
+                if any(domain.endswith(ext) for ext in [".gov", ".edu", ".mil"]):
+                    continue
 
-                    clean_name = re.split(r"\s[|\-\–\—\:]\s", title)[0].strip()
-                    if len(clean_name) < 2 or len(clean_name) > 75:
-                        clean_name = domain.split(".")[0].replace("-", " ").title()
+                # If it's a public directory page (Yelp, YellowPages, Clutch, etc.), queue it to harvest outbound company links
+                if any(d in domain for d in DIRECTORY_DOMAINS):
+                    if len(directory_pages) < 25:
+                        directory_pages.append((hub, href))
+                    continue
 
-                    if domain not in ddg_leads:
-                        ddg_leads[domain] = {
-                            "Business Name": clean_name,
-                            "Website": f"{parsed.scheme}://{parsed.netloc}",
-                            "Domain": domain,
-                            "Hub": hub,
-                            "OSM Phone": "",
-                            "OSM Email": "",
-                            "OSM Facebook": "",
-                            "OSM Instagram": "",
-                            "OSM LinkedIn": ""
-                        }
-                time.sleep(0.2)
-            except Exception:
-                time.sleep(0.5)
-                continue
+                clean_name = re.split(r"\s[|\-\–\—\:]\s", title)[0].strip()
+                if len(clean_name) < 2 or len(clean_name) > 75:
+                    clean_name = domain.split(".")[0].replace("-", " ").title()
 
-    return ddg_leads
+                if domain not in web_leads:
+                    web_leads[domain] = {
+                        "Business Name": clean_name,
+                        "Website": f"{parsed.scheme}://{parsed.netloc}",
+                        "Domain": domain,
+                        "Hub": hub,
+                        "Source": "Live Search + Website",
+                        "Seed Phone": "",
+                        "Seed Email": "",
+                        "Seed Facebook": "",
+                        "Seed Instagram": "",
+                        "Seed LinkedIn": "",
+                        "Snippet": f"{title} {body}"
+                    }
+
+    # Harvest outbound official business websites listed inside top public directory pages
+    def scrape_directory_page(hub_and_url):
+        hub, dir_url = hub_and_url
+        extracted = {}
+        try:
+            resp = requests.get(dir_url, headers=HEADERS, timeout=4)
+            if resp.status_code == 200:
+                soup = BeautifulSoup(resp.text, "html.parser")
+                for a in soup.find_all("a", href=True):
+                    link = a["href"].strip()
+                    if not link.startswith("http"):
+                        continue
+                    p = urlparse(link)
+                    dom = p.netloc.lower().replace("www.", "")
+                    if not dom or "." not in dom:
+                        continue
+                    if any(bad in dom for bad in NON_BUSINESS_DOMAINS | DIRECTORY_DOMAINS):
+                        continue
+                    if any(dom.endswith(ext) for ext in [".gov", ".edu", ".mil"]):
+                        continue
+                    anchor_txt = a.get_text(" ", strip=True)
+                    b_name = anchor_txt if 2 <= len(anchor_txt) <= 60 else dom.split(".")[0].replace("-", " ").title()
+                    extracted[dom] = {
+                        "Business Name": b_name,
+                        "Website": f"{p.scheme}://{p.netloc}",
+                        "Domain": dom,
+                        "Hub": hub,
+                        "Source": "Public Directory + Website",
+                        "Seed Phone": "",
+                        "Seed Email": "",
+                        "Seed Facebook": "",
+                        "Seed Instagram": "",
+                        "Seed LinkedIn": "",
+                        "Snippet": ""
+                    }
+        except Exception:
+            pass
+        return extracted
+
+    if directory_pages and len(web_leads) < target_count:
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            for fut in as_completed([ex.submit(scrape_directory_page, dp) for dp in directory_pages[:15]]):
+                for dom, item in fut.result().items():
+                    if dom not in web_leads:
+                        web_leads[dom] = item
+
+    return web_leads
 
 # ==========================================
 # DATA EXTRACTION HELPERS (PHONES, EMAILS, SOCIALS, LEADERS)
@@ -349,11 +414,9 @@ def extract_phones(text: str, html: str, seed_phone: str = ""):
     if seed_phone:
         raw_matches.append(seed_phone)
 
-    # Extract from tel: links first (highest accuracy)
     tel_matches = re.findall(r'href=["\']tel:([^"\']+)["\']', html, re.IGNORECASE)
     raw_matches.extend(tel_matches)
 
-    # Extract from visible page text
     text_matches = re.findall(
         r"(?:\+?\d{1,3}[\s\-.]?)?\(?\d{2,4}\)?[\s\-.]?\d{3,4}[\s\-.]?\d{3,4}",
         text
@@ -390,7 +453,6 @@ def extract_emails(text: str, html: str, seed_email: str = ""):
     if seed_email and "@" in seed_email:
         found.add(seed_email.lower().strip())
 
-    # Decode common obfuscations like [at] or (at)
     normalized_text = re.sub(r"\s*(?:\[at\]|\(at\)|\s+at\s+)\s*", "@", text, flags=re.IGNORECASE)
     normalized_text = re.sub(r"\s*(?:\[dot\]|\(dot\))\s*", ".", normalized_text, flags=re.IGNORECASE)
 
@@ -420,11 +482,7 @@ def extract_socials_from_html(html: str, soup: BeautifulSoup, seed_socials: dict
 
     junk_paths = ["/sharer", "/share", "/intent/", "/plugins/", "/tr?", "dialog/share", "addtoany", "sharethis"]
 
-    candidate_urls = []
-    for a in soup.find_all("a", href=True):
-        candidate_urls.append(a["href"].strip())
-
-    # Also scan raw HTML regex in case social links are inside JSON-LD schema or JS scripts
+    candidate_urls = [a["href"].strip() for a in soup.find_all("a", href=True)]
     raw_social_hits = re.findall(
         r'https?://(?:www\.)?(?:linkedin\.com|instagram\.com|facebook\.com|fb\.com|threads\.net)/[^"\'\s<>]+',
         html,
@@ -469,32 +527,29 @@ def extract_decision_makers(text: str):
     return ", ".join(leaders[:2]) if leaders else "Not Listed"
 
 # ==========================================
-# PARALLEL DEEP SITE CRAWLER (20 WORKERS)
+# HIGH-SPEED PARALLEL DEEP WEBSITE SCRAPER (32 WORKERS)
 # ==========================================
 def enrich_single_business(lead: dict):
     base_url = lead["Website"]
-    all_text = ""
+    all_text = lead.get("Snippet", "")
     all_html = ""
     team_page = ""
     socials = {
-        "LinkedIn": lead.get("OSM LinkedIn", ""),
-        "Instagram": lead.get("OSM Instagram", ""),
-        "Facebook": lead.get("OSM Facebook", ""),
+        "LinkedIn": lead.get("Seed LinkedIn", ""),
+        "Instagram": lead.get("Seed Instagram", ""),
+        "Facebook": lead.get("Seed Facebook", ""),
         "Threads": ""
     }
 
-    candidate_paths = ["", "/contact", "/contact-us", "/about", "/about-us", "/team", "/leadership", "/our-team"]
     visited = set()
 
     try:
-        resp = requests.get(base_url, headers=HEADERS, timeout=6)
+        resp = requests.get(base_url, headers=HEADERS, timeout=4.5)
         if resp.status_code == 200:
             visited.add(base_url.rstrip("/"))
             all_html += resp.text
             soup = BeautifulSoup(resp.text, "html.parser")
             all_text += " " + soup.get_text(" ", strip=True)
-
-            # Extract socials immediately from homepage
             socials = extract_socials_from_html(resp.text, soup, socials)
 
             discovered_subpages = []
@@ -512,31 +567,38 @@ def enrich_single_business(lead: dict):
                         if clean_sub not in visited and clean_sub not in discovered_subpages:
                             discovered_subpages.append(clean_sub)
 
-            for p in candidate_paths[1:]:
+            for p in ["/contact", "/contact-us", "/about", "/about-us"]:
                 guess = urljoin(base_url, p).rstrip("/")
                 if guess not in visited and guess not in discovered_subpages:
                     discovered_subpages.append(guess)
 
-            # Crawl up to 2 key subpages (Contact / About) for missing emails/phones/socials
-            for sub_url in discovered_subpages[:2]:
-                try:
-                    sub_resp = requests.get(sub_url, headers=HEADERS, timeout=4)
-                    if sub_resp.status_code == 200:
-                        visited.add(sub_url)
-                        all_html += " " + sub_resp.text
-                        sub_soup = BeautifulSoup(sub_resp.text, "html.parser")
-                        all_text += " " + sub_soup.get_text(" ", strip=True)
-                        sub_socials = extract_socials_from_html(sub_resp.text, sub_soup, socials)
-                        for k, v in sub_socials.items():
-                            if v and not socials[k]:
-                                socials[k] = v
-                except Exception:
-                    continue
+            # Check if we still need email, phone, or socials before hitting subpages (keeps scraping ultra-fast)
+            p_check, _ = extract_phones(all_text, all_html, lead.get("Seed Phone", ""))
+            e_check = extract_emails(all_text, all_html, lead.get("Seed Email", ""))
+            needs_more = (p_check == "Not Found") or (e_check == "Not Found") or (not socials["LinkedIn"] and not socials["Facebook"])
+
+            if needs_more:
+                for sub_url in discovered_subpages[:2]:
+                    try:
+                        sub_resp = requests.get(sub_url, headers=HEADERS, timeout=3.5)
+                        if sub_resp.status_code == 200:
+                            visited.add(sub_url)
+                            all_html += " " + sub_resp.text
+                            sub_soup = BeautifulSoup(sub_resp.text, "html.parser")
+                            all_text += " " + sub_soup.get_text(" ", strip=True)
+                            sub_socials = extract_socials_from_html(sub_resp.text, sub_soup, socials)
+                            for k, v in sub_socials.items():
+                                if v and not socials[k]:
+                                    socials[k] = v
+                            if extract_emails(all_text, all_html) != "Not Found":
+                                break
+                    except Exception:
+                        continue
     except Exception:
         pass
 
-    primary_phone, alt_phone = extract_phones(all_text, all_html, lead.get("OSM Phone", ""))
-    emails = extract_emails(all_text, all_html, lead.get("OSM Email", ""))
+    primary_phone, alt_phone = extract_phones(all_text, all_html, lead.get("Seed Phone", ""))
+    emails = extract_emails(all_text, all_html, lead.get("Seed Email", ""))
     decision_maker = extract_decision_makers(all_text)
 
     return {
@@ -551,138 +613,148 @@ def enrich_single_business(lead: dict):
         "Instagram": socials["Instagram"] or "Not Found",
         "Facebook": socials["Facebook"] or "Not Found",
         "Threads": socials["Threads"] or "Not Found",
-        "Team / About Page": team_page or "Not Found"
+        "Team / About Page": team_page or "Not Found",
+        "Data Source": lead.get("Source", "Live Website")
     }
 
 # ==========================================
-# MAIN UI: UNIVERSAL DISCOVERY & ENRICHMENT PORTAL
+# SEARCH ENGINE UI: INSTANT LIVE B2B SCRAPER
 # ==========================================
 st.title("🌐 The Home of Data")
-st.caption("High-Volume Universal B2B Lead Discovery & Deep Website Enrichment Engine")
+st.caption("Real-Time Business Search Engine & Deep Website Scraper — Live Public Data in Seconds")
 
 with st.container():
-    col1, col2, col3 = st.columns([3.5, 1.2, 1.3])
+    col1, col2 = st.columns([4.2, 1.3])
     with col1:
         query = st.text_input(
-            "Universal Lead Search",
-            placeholder='e.g. "home care agencies in Texas", "software houses in Lahore", "dental clinics in UAE"',
+            "Search Businesses Worldwide",
+            placeholder='Search anything: e.g. "home care agencies in Texas", "software houses in Lahore", "dental clinics in Dubai"',
             label_visibility="collapsed"
         )
     with col2:
         max_leads = st.selectbox(
-            "Target Volume",
+            "Max Results",
             [100, 250, 500, 1000, 1500],
-            index=3,
-            format_func=lambda x: f"Target: {x:,} Leads",
-            label_visibility="collapsed"
-        )
-    with col3:
-        crawl_mode = st.selectbox(
-            "Crawl Depth",
-            ["Fast Full-Site Crawl (1k+)", "Discovery Only (Instant 1k+)"],
-            index=0,
+            index=2,
+            format_func=lambda x: f"Up to {x:,} Businesses",
             label_visibility="collapsed"
         )
 
-search_clicked = st.button("🚀 Discover & Deep-Enrich Leads", type="primary", use_container_width=True)
+search_clicked = st.button("🔍 Search & Scrape Live Business Data", type="primary", use_container_width=True)
 
 if "leads_df" not in st.session_state:
     st.session_state.leads_df = pd.DataFrame()
+if "last_elapsed" not in st.session_state:
+    st.session_state.last_elapsed = 0.0
 
 if search_clicked and query.strip():
+    start_time = time.time()
     niche, hubs, region_label, is_large_region = parse_and_slice_query(query)
-    mode_tag = "State/Country Multi-City Slicer" if is_large_region else "City Sub-Zone Expander"
-    st.info(f"📍 **{mode_tag} Active ({region_label}):** Slicing **{niche}** across **{len(hubs)} hubs/zones** (`{', '.join(hubs[:6])}...`)")
+    mode_tag = "State/Country Multi-Hub Slicer" if is_large_region else "City Sub-Zone Expander"
 
-    status_box = st.status("Running High-Volume Multi-Source Discovery & Parallel Crawler...", expanded=True)
+    st.info(f"⚡ **{mode_tag} ({region_label}):** Scanning **{niche}** across **{len(hubs)} hubs/zones** in real time...")
 
-    with status_box:
-        st.write("🗺️ **Phase 1:** Querying OpenStreetMap Overpass & Open-Meteo across hubs...")
-        osm_results = discover_osm_leads(niche, hubs, max_hubs=12 if is_large_region else 4)
-        st.write(f"✅ Found **{len(osm_results)}** map-verified business domains.")
+    # Live streaming placeholders so users see results within seconds
+    status_line = st.empty()
+    progress_bar = st.progress(0)
+    live_table_placeholder = st.empty()
 
-        st.write("🔎 **Phase 2:** Running high-volume multi-hub web discovery (filtering out directories)...")
-        ddg_results = discover_ddg_leads(niche, hubs, target_count=max_leads)
-        st.write(f"✅ Found **{len(ddg_results)}** web-discovered business domains.")
+    status_line.markdown("⏳ **Step 1/2:** Discovering live business websites & public directory listings...")
 
-        combined = {**osm_results, **ddg_results}
-        target_list = list(combined.values())[:max_leads]
+    with ThreadPoolExecutor(max_workers=2) as discovery_pool:
+        fut_osm = discovery_pool.submit(discover_osm_leads, niche, hubs, 12 if is_large_region else 4)
+        fut_web = discovery_pool.submit(discover_web_and_directories, niche, hubs, max_leads)
+        osm_results = fut_osm.result()
+        web_results = fut_web.result()
 
-        if not target_list:
-            status_box.update(label="⚠️ No business websites returned.", state="error", expanded=False)
-        elif crawl_mode == "Discovery Only (Instant 1k+)":
-            st.write(f"⚡ **Phase 3:** Formatting **{len(target_list)}** discovered businesses instantly...")
-            enriched_records = [
-                {
-                    "Business Name": item["Business Name"],
-                    "Location Hub": item.get("Hub", ""),
-                    "Website": item["Website"],
-                    "Primary Phone": item.get("OSM Phone") or "Not Crawled",
-                    "Alternate Phone(s)": "None",
-                    "Emails": item.get("OSM Email") or "Not Crawled",
-                    "Decision-Maker / Leader": "Not Crawled",
-                    "LinkedIn": item.get("OSM LinkedIn") or "Not Crawled",
-                    "Instagram": item.get("OSM Instagram") or "Not Crawled",
-                    "Facebook": item.get("OSM Facebook") or "Not Crawled",
-                    "Threads": "Not Crawled",
-                    "Team / About Page": "Not Crawled"
-                }
-                for item in target_list
-            ]
-            status_box.update(label=f"✅ Instant Discovery Complete! Collected {len(enriched_records)} Businesses.", state="complete", expanded=False)
-        else:
-            st.write(f"⚡ **Phase 3:** Deep-crawling **{len(target_list)}** unique websites across 20 parallel workers for Emails, Phones & Socials...")
-            progress_bar = st.progress(0)
-            enriched_records = []
+    combined = {**osm_results, **web_results}
+    target_list = list(combined.values())[:max_leads]
 
-            with ThreadPoolExecutor(max_workers=20) as executor:
-                futures = {executor.submit(enrich_single_business, item): item for item in target_list}
-                for idx, future in enumerate(as_completed(futures), 1):
-                    try:
-                        enriched_records.append(future.result())
-                    except Exception:
-                        pass
-                    if idx % 5 == 0 or idx == len(target_list):
-                        progress_bar.progress(idx / max(len(target_list), 1))
-
-            status_box.update(label=f"✅ Extraction Complete! Enriched {len(enriched_records)} B2B Leads.", state="complete", expanded=False)
-
-    if target_list and enriched_records:
-        st.session_state.leads_df = pd.DataFrame(enriched_records)
+    if not target_list:
+        progress_bar.empty()
+        status_line.empty()
+        st.warning("No matching business websites were returned for that query. Try a broader term like 'home care Texas' or 'software company Lahore'.")
     else:
-        st.warning("No matching business websites were extracted. Try simplifying your industry keyword (e.g., 'home care Texas' or 'software company Lahore').")
+        status_line.markdown(f"🔥 **Step 2/2:** Deep-scraping **{len(target_list):,}** live business websites across **32 parallel workers**...")
+        enriched_records = []
+
+        with ThreadPoolExecutor(max_workers=32) as executor:
+            futures = {executor.submit(enrich_single_business, item): item for item in target_list}
+            total = len(target_list)
+            for idx, future in enumerate(as_completed(futures), 1):
+                try:
+                    enriched_records.append(future.result())
+                except Exception:
+                    pass
+
+                # Stream live preview every 15 completed businesses so the user sees data within seconds
+                if idx % 15 == 0 or idx == total:
+                    progress_bar.progress(idx / total)
+                    elapsed_now = time.time() - start_time
+                    status_line.markdown(
+                        f"⚡ **Live Scraping in Progress:** `{idx:,} / {total:,}` websites scraped in **{elapsed_now:.1f}s**..."
+                    )
+                    preview_df = pd.DataFrame(enriched_records)
+                    live_table_placeholder.dataframe(
+                        preview_df[["Business Name", "Website", "Primary Phone", "Emails", "LinkedIn", "Facebook", "Instagram"]],
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+        total_elapsed = time.time() - start_time
+        st.session_state.last_elapsed = total_elapsed
+        st.session_state.leads_df = pd.DataFrame(enriched_records)
+
+        # Clear temporary live-stream widgets and render full tabbed search engine view
+        progress_bar.empty()
+        live_table_placeholder.empty()
+        status_line.success(f"✅ **Live Scrape Complete:** Extracted **{len(enriched_records):,}** updated business records in **{total_elapsed:.1f} seconds**!")
 
 # ==========================================
-# RESULTS DISPLAY (3 INTERACTIVE TABS + CSV)
+# FULL SEARCH ENGINE RESULTS VIEW (3 TABS + CSV)
 # ==========================================
 if not st.session_state.leads_df.empty:
     df = st.session_state.leads_df
 
     m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("Total Businesses", f"{len(df):,}")
-    m2.metric("With Phones", f"{len(df[~df['Primary Phone'].isin(['Not Found', 'Not Crawled'])]):,}")
-    m3.metric("With Emails", f"{len(df[~df['Emails'].isin(['Not Found', 'Not Crawled'])]):,}")
-    m4.metric("With Socials", f"{len(df[(~df['LinkedIn'].isin(['Not Found', 'Not Crawled'])) | (~df['Facebook'].isin(['Not Found', 'Not Crawled'])) | (~df['Instagram'].isin(['Not Found', 'Not Crawled']))]):,}")
-    m5.metric("Leaders Found", f"{len(df[~df['Decision-Maker / Leader'].isin(['Not Listed', 'Not Crawled'])]):,}")
+    m1.metric("Live Businesses", f"{len(df):,}")
+    m2.metric("With Phones", f"{len(df[df['Primary Phone'] != 'Not Found']):,}")
+    m3.metric("With Emails", f"{len(df[df['Emails'] != 'Not Found']):,}")
+    m4.metric("With Social Profiles", f"{len(df[(df['LinkedIn'] != 'Not Found') | (df['Facebook'] != 'Not Found') | (df['Instagram'] != 'Not Found')]):,}")
+    m5.metric("Leaders / Owners", f"{len(df[df['Decision-Maker / Leader'] != 'Not Listed']):,}")
 
-    csv_data = df.to_csv(index=False).encode("utf-8")
+    # Instant keyword filter inside results like a search engine
+    filter_col1, filter_col2 = st.columns([3, 1])
+    with filter_col1:
+        sub_filter = st.text_input("🔎 Filter extracted results by keyword, city, email, or phone:", placeholder="Type to filter live results...")
+    with filter_col2:
+        only_with_contact = st.checkbox("Only show leads with Phone or Email", value=False)
+
+    filtered_df = df.copy()
+    if sub_filter.strip():
+        mask = filtered_df.apply(lambda row: sub_filter.lower() in " ".join(row.astype(str)).lower(), axis=1)
+        filtered_df = filtered_df[mask]
+    if only_with_contact:
+        filtered_df = filtered_df[(filtered_df["Primary Phone"] != "Not Found") | (filtered_df["Emails"] != "Not Found")]
+
+    csv_data = filtered_df.to_csv(index=False).encode("utf-8")
     st.download_button(
-        label=f"📥 Download Master CSV ({len(df):,} Leads)",
+        label=f"📥 Download Live Scraped CSV ({len(filtered_df):,} Records)",
         data=csv_data,
-        file_name="the_home_of_data_leads.csv",
+        file_name="the_home_of_data_live_leads.csv",
         mime="text/csv"
     )
 
     tab1, tab2, tab3 = st.tabs([
-        "📋 Tab 1: Core Contacts & Decision-Makers",
-        "🔗 Tab 2: Social Profiles (LinkedIn, IG, FB, Threads)",
-        "🪪 Tab 3: Click-to-Inspect Business Card"
+        "📋 Tab 1: Contacts, Emails & Decision-Makers",
+        "🔗 Tab 2: Social Profiles (LinkedIn, Facebook, Instagram, Threads)",
+        "🪪 Tab 3: Click-to-Inspect Full Business Profile"
     ])
 
     with tab1:
-        core_cols = ["Business Name", "Location Hub", "Website", "Primary Phone", "Alternate Phone(s)", "Emails", "Decision-Maker / Leader"]
+        core_cols = ["Business Name", "Location Hub", "Website", "Primary Phone", "Alternate Phone(s)", "Emails", "Decision-Maker / Leader", "Data Source"]
         st.dataframe(
-            df[core_cols],
+            filtered_df[core_cols],
             use_container_width=True,
             hide_index=True,
             column_config={
@@ -691,36 +763,37 @@ if not st.session_state.leads_df.empty:
         )
 
     with tab2:
-        social_cols = ["Business Name", "LinkedIn", "Instagram", "Facebook", "Threads", "Team / About Page"]
+        social_cols = ["Business Name", "LinkedIn", "Facebook", "Instagram", "Threads", "Team / About Page"]
         st.dataframe(
-            df[social_cols],
+            filtered_df[social_cols],
             use_container_width=True,
             hide_index=True,
             column_config={
                 "LinkedIn": st.column_config.LinkColumn("LinkedIn"),
-                "Instagram": st.column_config.LinkColumn("Instagram"),
                 "Facebook": st.column_config.LinkColumn("Facebook"),
+                "Instagram": st.column_config.LinkColumn("Instagram"),
                 "Threads": st.column_config.LinkColumn("Threads"),
                 "Team / About Page": st.column_config.LinkColumn("Team / About Page")
             }
         )
 
     with tab3:
-        selected_biz = st.selectbox("Select a Business to Inspect", df["Business Name"].tolist())
-        row = df[df["Business Name"] == selected_biz].iloc[0]
+        if not filtered_df.empty:
+            selected_biz = st.selectbox("Select a Business to Inspect", filtered_df["Business Name"].tolist())
+            row = filtered_df[filtered_df["Business Name"] == selected_biz].iloc[0]
 
-        st.markdown(f"### 🏢 {row['Business Name']}")
-        st.caption(f"Discovered via: {row['Location Hub']}")
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown(f"**🌐 Website:** {row['Website']}")
-            st.markdown(f"**📞 Primary Phone:** `{row['Primary Phone']}`")
-            st.markdown(f"**📱 Alternate Phone(s):** `{row['Alternate Phone(s)']}`")
-            st.markdown(f"**✉️ Public Email(s):** `{row['Emails']}`")
-            st.markdown(f"**👤 Decision-Maker / Leader:** **{row['Decision-Maker / Leader']}**")
-        with c2:
-            st.markdown(f"**💼 LinkedIn:** {row['LinkedIn']}")
-            st.markdown(f"**📸 Instagram:** {row['Instagram']}")
-            st.markdown(f"**📘 Facebook:** {row['Facebook']}")
-            st.markdown(f"**🧵 Threads:** {row['Threads']}")
-            st.markdown(f"**👥 Team / About Page:** {row['Team / About Page']}")
+            st.markdown(f"### 🏢 {row['Business Name']}")
+            st.caption(f"Hub: {row['Location Hub']} | Source: {row['Data Source']}")
+            c1, c2 = st.columns(2)
+            with c1:
+                st.markdown(f"**🌐 Website:** {row['Website']}")
+                st.markdown(f"**📞 Primary Phone:** `{row['Primary Phone']}`")
+                st.markdown(f"**📱 Alternate Phone(s):** `{row['Alternate Phone(s)']}`")
+                st.markdown(f"**✉️ Public Email(s):** `{row['Emails']}`")
+                st.markdown(f"**👤 Decision-Maker / Leader:** **{row['Decision-Maker / Leader']}**")
+            with c2:
+                st.markdown(f"**💼 LinkedIn:** {row['LinkedIn']}")
+                st.markdown(f"**📘 Facebook:** {row['Facebook']}")
+                st.markdown(f"**📸 Instagram:** {row['Instagram']}")
+                st.markdown(f"**🧵 Threads:** {row['Threads']}")
+                st.markdown(f"**👥 Team / About Page:** {row['Team / About Page']}")
