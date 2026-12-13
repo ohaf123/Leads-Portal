@@ -208,8 +208,7 @@ def source_osm_businesses(niche: str, hubs: list):
                     "Seed Email": tags.get("email") or tags.get("contact:email") or "",
                     "Seed Facebook": tags.get("contact:facebook") or tags.get("facebook") or "",
                     "Seed Instagram": tags.get("contact:instagram") or tags.get("instagram") or "",
-                    "Seed LinkedIn": tags.get("contact:linkedin") or tags.get("linkedin") or "",
-                    "Source": "Live Map Directory"
+                    "Seed LinkedIn": tags.get("contact:linkedin") or tags.get("linkedin") or ""
                 }
         except Exception:
             pass
@@ -274,8 +273,7 @@ def source_common_crawl_usa(niche: str, hubs: list):
                             "Seed Email": "",
                             "Seed Facebook": "",
                             "Seed Instagram": "",
-                            "Seed LinkedIn": "",
-                            "Source": "Live Web Index"
+                            "Seed LinkedIn": ""
                         }
         except Exception:
             pass
@@ -349,8 +347,7 @@ def source_us_registry(niche: str, hubs: list, state_code: str):
                         "Seed Email": "",
                         "Seed Facebook": "",
                         "Seed Instagram": "",
-                        "Seed LinkedIn": "",
-                        "Source": "US Public Registry"
+                        "Seed LinkedIn": ""
                     }
         except Exception:
             pass
@@ -608,8 +605,7 @@ def deep_enrich_business(lead: dict):
         "Facebook": socials["Facebook"] or "Not Found",
         "Instagram": socials["Instagram"] or "Not Found",
         "Threads": socials["Threads"] or "Not Found",
-        "Has Social": has_any_social,
-        "Source": lead.get("Source", "Live Web")
+        "Has Social": has_any_social
     }
 
 # ==========================================
@@ -752,7 +748,7 @@ if not st.session_state.leads_df.empty:
 
         display_cols = [
             "Business Name", "Location", "Website", "Phone Number", "Alt Phone",
-            "Public Email", "LinkedIn", "Facebook", "Instagram", "Threads", "Source"
+            "Public Email", "LinkedIn", "Facebook", "Instagram", "Threads"
         ]
 
         csv_data = df[display_cols].to_csv(index=False).encode("utf-8")
