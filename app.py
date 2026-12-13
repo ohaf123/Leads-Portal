@@ -7,14 +7,20 @@ from concurrent.futures import ThreadPoolExecutor
 
 st.set_page_config(page_title="The Home of Data", page_icon="🔎", layout="wide")
 st.title("🔎 The Home of Data")
-st.caption("Dual-Engine Universal B2B Search (Global Map Registry + Live Web Deep-Crawler)")
+st.caption("Dual-Engine Universal B2B Search (Multi-City Map Registry + Live Web & Social Deep-Crawler)")
 
-query_input = st.text_input("Search Bar", label_visibility="collapsed", placeholder="e.g., home care agencies in Houston, dental clinics in London, software houses in Islamabad")
+query_input = st.text_input("Search Bar", label_visibility="collapsed", placeholder="e.g., home care agencies in California, dental clinics in Pakistan, software houses in UAE")
 c1, c2, c3 = st.columns(3)
 only_verified = c1.checkbox("Hide empty rows (require Phone, Email, or Socials)", value=True)
-hunt_owners = c2.checkbox("Deep-Hunt Owner / Founder / CEO", value=True)
-scan_limit = c3.slider("Max businesses to extract", 15, 100, 50)
+hunt_owners = c2.checkbox("Deep-Hunt Owner / Founder / CEO + Socials", value=True)
+scan_limit = c3.slider("Max businesses to extract", 20, 120, 60)
 
+HUBS = {
+    'california': ['Los Angeles', 'San Francisco', 'San Diego', 'Sacramento', 'San Jose'], 'texas': ['Houston', 'Dallas', 'Austin', 'San Antonio', 'Fort Worth'],
+    'florida': ['Miami', 'Orlando', 'Tampa', 'Jacksonville'], 'new york': ['New York', 'Brooklyn', 'Buffalo'], 'usa': ['New York', 'Los Angeles', 'Chicago', 'Houston', 'Miami'],
+    'pakistan': ['Islamabad', 'Lahore', 'Karachi', 'Rawalpindi', 'Faisalabad'], 'uae': ['Dubai', 'Abu Dhabi', 'Sharjah'], 'uk': ['London', 'Manchester', 'Birmingham', 'Leeds'],
+    'saudi arabia': ['Riyadh', 'Jeddah', 'Dammam'], 'canada': ['Toronto', 'Vancouver', 'Montreal', 'Calgary'], 'australia': ['Sydney', 'Melbourne', 'Brisbane', 'Perth'], 'india': ['Mumbai', 'Delhi', 'Bangalore']
+}
 BLOCKED = ('yelp.', 'yellowpages.', 'facebook.', 'instagram.', 'linkedin.', 'twitter.', 'x.com', 'google.', 'bing.', 'microsoft.', 'mapquest.', 'bbb.org', 'care.com', 'caring.com', 'indeed.', 'reddit.', 'wikipedia.', 'angi.', 'healthgrades.', 'zocdoc.', 'homes.com', 'zillow.', 'realtor.', 'amazon.', 'zoominfo.', 'apollo.io', 'dnb.com', 'aeroleads.', 'lusha.', 'rocketreach.', 'hunter.io', 'clutch.co', 'goodfirms.co', 'bark.com', 'thumbtack.')
 EMAIL_RE = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}')
 PHONE_RE = re.compile(r'(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}|\+\d{1,3}[-.\s]?\d{2,4}[-.\s]?\d{3,4}[-.\s]?\d{3,4}')
@@ -32,15 +38,18 @@ def dual_discover(raw_q, limit):
     found = {}
     clean_q = re.sub(r'^[•\-\*\s]+', '', raw_q).strip()
     parts = re.split(r'\s+(?:in|near|across)\s+', clean_q, maxsplit=1, flags=re.I)
-    if len(parts) == 2:
-        niche, loc = parts[0].strip(), parts[1].strip()
+    niche = parts[0].strip() if len(parts) == 2 else clean_q
+    loc = parts[1].strip() if len(parts) == 2 else ""
+    target_cities = HUBS.get(loc.lower(), [loc] if loc else [])
+    for city in target_cities:
+        if len(found) >= limit: break
         try:
-            geo = requests.get("".join(["https://", "geocoding-api.", "open-meteo.com", "/v1/search"]), params={'name': loc, 'count': 1, 'format': 'json'}, timeout=8).json().get('results', [])
+            geo = requests.get("".join(["https://", "geocoding-api.", "open-meteo.com", "/v1/search"]), params={'name': city, 'count': 1, 'format': 'json'}, timeout=6).json().get('results', [])
             if geo:
                 lat, lon = geo[0]['latitude'], geo[0]['longitude']
-                kw = niche.split()[0]
-                osm_q = f'[out:json][timeout:15];(nwr["name"]["amenity"~"{kw}",i](around:35000,{lat},{lon});nwr["name"]["shop"~"{kw}",i](around:35000,{lat},{lon});nwr["name"]["office"~"{kw}",i](around:35000,{lat},{lon});nwr["name"]["healthcare"~"{kw}",i](around:35000,{lat},{lon});nwr["name"]["name"~"{kw}",i](around:35000,{lat},{lon}););out center 80;'
-                r = requests.post("".join(["https://", "overpass-api.de", "/api/interpreter"]), data={'data': osm_q}, timeout=15)
+                kw = max(niche.split(), key=len)
+                osm_q = f'[out:json][timeout:12];(nwr["name"]["amenity"~"{kw}",i](around:25000,{lat},{lon});nwr["name"]["shop"~"{kw}",i](around:25000,{lat},{lon});nwr["name"]["office"~"{kw}",i](around:25000,{lat},{lon});nwr["name"]["healthcare"~"{kw}",i](around:25000,{lat},{lon});nwr["name"]["name"~"{kw}",i](around:25000,{lat},{lon}););out center 50;'
+                r = requests.post("".join(["https://", "overpass-api.de", "/api/interpreter"]), data={'data': osm_q}, timeout=12)
                 if r.status_code == 200 and r.text.strip().startswith('{'):
                     for el in r.json().get('elements', []):
                         t = el.get('tags', {}); nm = t.get('name', '').strip()
@@ -48,11 +57,12 @@ def dual_discover(raw_q, limit):
                         if web and not web.startswith('http'): web = 'http://' + web
                         if nm and nm not in found: found[nm] = {'name': nm, 'url': web, 'phone': t.get('phone') or t.get('contact:phone') or '', 'email': t.get('email') or '', 'snip': ''}
         except Exception: pass
-    for suffix in ["", "contact email", "about us"]:
+    queries = [f"{niche} {c}" for c in target_cities] if target_cities else [clean_q]
+    for q_str in queries:
         if len(found) >= limit: break
         try:
             with DDGS() as ddgs:
-                for r in ddgs.text(f"{clean_q} {suffix}".strip(), max_results=30):
+                for r in ddgs.text(f"{q_str} contact", max_results=25):
                     href, title = r.get('href', ''), r.get('title', '').split('|')[0].split('-')[0].strip()
                     dom = urlparse(href).netloc.lower().replace('www.', '')
                     if href.startswith('http') and dom and not any(b in dom for b in BLOCKED) and dom not in found:
@@ -63,11 +73,11 @@ def dual_discover(raw_q, limit):
 if st.button("🔎 Search Universal Data", type="primary", use_container_width=True):
     if not query_input.strip(): st.warning("Type what you are looking for above!")
     else:
-        status = st.empty(); status.info(f"🌐 Pulling live registry + web results for **{query_input.strip()}**...")
+        status = st.empty(); status.info(f"🌐 Pulling multi-city map registry + web results for **{query_input.strip()}**...")
         items = dual_discover(query_input, scan_limit)
-        if not items: status.empty(); st.error("No results returned—try phrasing as '[industry] in [city]' (e.g., 'dental clinics in Houston').")
+        if not items: status.empty(); st.error("No results returned—try phrasing as '[industry] in [city/country]' (e.g., 'dental clinics in Houston').")
         else:
-            status.info(f"🕵️ Deep-crawling {len(items)} businesses in parallel...")
+            status.info(f"🕵️ Deep-crawling {len(items)} businesses & social profiles in parallel...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
             def enrich(b):
                 name, url = b['name'], b['url']; emails, phones = set(), set(); extract_contacts(b['snip'], emails, phones)
@@ -100,21 +110,15 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                                         if m: owner = m.group(0).strip()
                                 except Exception: pass
                     except Exception: pass
-                if hunt_owners and owner == 'N/A':
+                if hunt_owners:
                     try:
-                        li_dom = "".join(["linkedin", ".com/in"])
                         with DDGS() as ddgs:
-                            ph = list(ddgs.text(f'"{name}" (Founder OR CEO OR Owner) site:{li_dom}', max_results=1))
-                            if ph and li_dom in ph[0].get('href', ''): owner = f"{ph[0]['title'].split('-')[0].strip()} ({ph[0]['href']})"
-                    except Exception: pass
-                return {'Business Name': name, 'Owner / Founder / CEO': owner, 'Phone Number': list(phones)[0] if phones else 'N/A', 'Email Address': ', '.join(list(emails)[:3]) if emails else 'N/A', 'Website': url or None, 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / About Page': team}
-            with ThreadPoolExecutor(max_workers=12) as ex: results = list(ex.map(enrich, items))
-            status.empty(); df = pd.DataFrame(results)
-            if only_verified and not df.empty: df = df[(df['Email Address'] != 'N/A') | (df['Phone Number'] != 'N/A') | df['LinkedIn'].notna() | df['Instagram'].notna() | df['Facebook'].notna()]
-            st.session_state['leads_df'] = df
-
-if 'leads_df' in st.session_state and not st.session_state['leads_df'].empty:
-    df = st.session_state['leads_df']; st.success(f"✅ Found {len(df)} verified businesses!")
-    lcols = {c: st.column_config.LinkColumn(c) for c in ['Website', 'LinkedIn', 'Instagram', 'Facebook', 'Threads', 'Team / About Page']}
-    t1, t2, t3 = st.tabs(["📋 Core Contacts & Decision-Makers", "🌐 Social Profiles & Team Pages", "🔍 Click-to-Inspect Business Card"])
-    with t1: st.dataframe(df[['Business Name', 'Owner / Founder / CEO', 'Phone Number', 'Email Address', 'Website']], column_config=lcols, use_container_width=True)
+                            if owner == 'N/A':
+                                li_in = "".join(["linkedin", ".com/in"])
+                                ph = list(ddgs.text(f'"{name}" (Founder OR CEO OR Owner) site:{li_in}', max_results=1))
+                                if ph and li_in in ph[0].get('href', ''): owner = f"{ph[0]['title'].split('-')[0].strip()} ({ph[0]['href']})"
+                            if not li or not ig or not fb:
+                                for sh in ddgs.text(f'"{name}" (site:linkedin.com OR site:instagram.com OR site:facebook.com)', max_results=3):
+                                    su = sh.get('href', ''); sl = su.lower()
+                                    if 'linkedin.com' in sl and not li: li = su
+                                    elif 'instagram.com' in sl and not ig: ig = su
