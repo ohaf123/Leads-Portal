@@ -8,59 +8,93 @@ from concurrent.futures import ThreadPoolExecutor
 
 st.set_page_config(page_title="The Home of Data | Universal Lead Engine", page_icon="🔎", layout="wide")
 st.title("🔎 The Home of Data")
-st.caption("Universal B2B Search Engine — Search any business, industry, city, or country naturally just like Google.")
+st.caption("Universal B2B Search Engine — Search any business, industry, city, state, or country worldwide.")
 
-query_input = st.text_input("Search Bar", label_visibility="collapsed", placeholder="Search anything... e.g., home health agencies in Houston, dental clinics in Islamabad, IT companies in Dubai")
+query_input = st.text_input("Search Bar", label_visibility="collapsed", placeholder="Search anything... e.g., home care agencies in Texas, dental clinics in Pakistan, software houses in UAE")
 
 c_opt1, c_opt2, c_opt3 = st.columns(3)
 only_verified = c_opt1.checkbox("Hide empty rows (require Phone, Email, or Socials)", value=True)
 hunt_owners = c_opt2.checkbox("Deep-Hunt Owner / Founder / CEO", value=True)
-scan_limit = c_opt3.slider("Max businesses to scan", 10, 50, 25)
+scan_limit = c_opt3.slider("Max businesses to scan", 15, 100, 40)
+
+COUNTRY_REGIONS = {
+    'texas': ['Houston TX', 'Dallas TX', 'Austin TX', 'San Antonio TX', 'Fort Worth TX', 'El Paso TX', 'Plano TX', 'Arlington TX'],
+    'california': ['Los Angeles CA', 'San Diego CA', 'San Jose CA', 'San Francisco CA', 'Fresno CA', 'Sacramento CA'],
+    'florida': ['Miami FL', 'Orlando FL', 'Tampa FL', 'Jacksonville FL', 'Fort Lauderdale FL', 'St Petersburg FL'],
+    'new york': ['New York NY', 'Brooklyn NY', 'Buffalo NY', 'Rochester NY', 'Albany NY'],
+    'usa': ['New York NY', 'Los Angeles CA', 'Chicago IL', 'Houston TX', 'Phoenix AZ', 'Miami FL', 'Dallas TX', 'Atlanta GA'],
+    'uk': ['London UK', 'Manchester UK', 'Birmingham UK', 'Leeds UK', 'Glasgow UK', 'Liverpool UK'],
+    'uae': ['Dubai UAE', 'Abu Dhabi UAE', 'Sharjah UAE', 'Ajman UAE'],
+    'pakistan': ['Islamabad Pakistan', 'Lahore Pakistan', 'Karachi Pakistan', 'Rawalpindi Pakistan', 'Faisalabad Pakistan'],
+    'canada': ['Toronto Canada', 'Vancouver Canada', 'Montreal Canada', 'Calgary Canada', 'Ottawa Canada'],
+    'australia': ['Sydney Australia', 'Melbourne Australia', 'Brisbane Australia', 'Perth Australia']
+}
+
+BLOCKED = (
+    'yelp.', 'yellowpages.', 'facebook.', 'instagram.', 'linkedin.', 'twitter.', 'x.com', 'google.', 'bing.',
+    'microsoft.', 'mapquest.', 'bbb.org', 'care.com', 'caring.com', 'indeed.', 'reddit.', 'wikipedia.',
+    'angi.', 'healthgrades.', 'zocdoc.', 'homes.com', 'zillow.', 'realtor.', 'amazon.', 'zoominfo.',
+    'apollo.io', 'dnb.com', 'aeroleads.', 'lusha.', 'rocketreach.', 'hunter.io', 'snov.io', 'uplead.',
+    'homecarelists.', 'leads.', 'list.', 'directory.', 'clutch.co', 'goodfirms.co', 'bark.com', 'thumbtack.'
+)
 
 EMAIL_RE = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}')
 PHONE_RE = re.compile(r'(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}|\+\d{1,3}[-.\s]?\d{2,4}[-.\s]?\d{3,4}[-.\s]?\d{3,4}')
 EXEC_RE = re.compile(r'([A-Z][a-z]+(?:\s[A-Z][a-z]+){1,2})\s*[-–|,:]\s*(?:Founder|Co-Founder|CEO|Chief Executive Officer|Owner|President|Managing Director)', re.I)
-BLOCKED = ('yelp.', 'yellowpages.', 'facebook.', 'instagram.', 'linkedin.', 'twitter.', 'x.com', 'google.', 'bing.', 'microsoft.', 'mapquest.', 'bbb.org', 'care.com', 'caring.com', 'indeed.', 'reddit.', 'wikipedia.', 'angi.', 'healthgrades.', 'zocdoc.', 'homes.com', 'zillow.', 'realtor.', 'amazon.', 'zoominfo.', 'apollo.io', 'dnb.com')
 
 def extract_contacts(text, emails, phones):
     for em in EMAIL_RE.findall(text):
         e = em.lower().strip()
-        if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry', 'example.com', 'wixpress', 'domain.com', 'noreply', 'no-reply']):
+        if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry', 'example.com', 'wixpress', 'domain.com', 'noreply', 'no-reply', 'doe@']):
             if not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])):
                 emails.add(e)
     for ph in PHONE_RE.findall(text):
         if '.' not in ph and not re.match(r'^20\d{2}-\d{2}-\d{2}', ph.strip()):
             phones.add(ph.strip())
 
+def expand_queries(raw_q):
+    clean_q = re.sub(r'^[•\-\*\s]+', '', raw_q).strip()
+    low_q = clean_q.lower()
+    for region, cities in COUNTRY_REGIONS.items():
+        if re.search(rf'\b{re.escape(region)}\b', low_q):
+            base_niche = re.sub(rf'\b(in|across|near)?\s*{re.escape(region)}\b', '', low_q).strip()
+            return [f"{base_niche} in {city}" for city in cities], f"Expanded '{region.title()}' into {len(cities)} major cities!"
+    return [clean_q], None
+
 def universal_discover(raw_query, limit):
     found = {}
-    clean_q = re.sub(r'^[•\-\*\s]+', '', raw_query).strip()
-    for suffix in ['contact email', 'about us phone']:
-        try:
-            with DDGS() as ddgs:
-                for r in ddgs.text(f"{clean_q} {suffix}", max_results=limit):
-                    href = r.get('href', '')
-                    title = r.get('title', '').split('|')[0].split('-')[0].strip()
-                    dom = urlparse(href).netloc.lower().replace('www.', '')
-                    if href.startswith('http') and dom and not any(b in dom for b in BLOCKED) and dom not in found:
-                        found[dom] = {'name': title, 'url': f"{urlparse(href).scheme}://{urlparse(href).netloc}", 'snip': r.get('body', '')}
-            time.sleep(0.5)
-        except Exception:
-            pass
+    sub_queries, note = expand_queries(raw_query)
+    if note:
+        st.info(f"🗺️ {note}")
+    per_q = max(12, (limit // len(sub_queries)) + 8)
+    for sq in sub_queries:
+        for tag in ['"contact us"', '"about us"']:
+            try:
+                with DDGS() as ddgs:
+                    for r in ddgs.text(f"{sq} {tag}", max_results=per_q):
+                        href = r.get('href', '')
+                        title = r.get('title', '').split('|')[0].split('-')[0].strip()
+                        dom = urlparse(href).netloc.lower().replace('www.', '')
+                        if href.startswith('http') and dom and not any(b in dom for b in BLOCKED) and dom not in found:
+                            found[dom] = {'name': title, 'url': f"{urlparse(href).scheme}://{urlparse(href).netloc}", 'snip': r.get('body', '')}
+                time.sleep(0.4)
+            except Exception:
+                pass
+        if len(found) >= limit:
+            break
     return list(found.values())
 
 if st.button("🔎 Search Universal Data", type="primary", use_container_width=True):
     if not query_input.strip():
         st.warning("Type what you are looking for in the search bar above!")
     else:
-        q = re.sub(r'^[•\-\*\s]+', '', query_input).strip()
         status = st.empty()
-        status.info(f"🌐 Scanning global web for **{q}**...")
-        items = universal_discover(q, scan_limit)[:scan_limit]
+        status.info(f"🌐 Scanning global web for **{query_input.strip()}**...")
+        items = universal_discover(query_input, scan_limit)[:scan_limit]
         if not items:
             st.error("Search engine rate-limited this request—wait 10 seconds and click Search again!")
         else:
-            status.info(f"🕵️ Deep-crawling {len(items)} websites for Phones, Emails, Socials & Owner/CEO...")
+            status.info(f"🕵️ Deep-crawling {len(items)} real business websites for Phones, Emails, Socials & Owner/CEO...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
 
             def enrich(b):
@@ -114,7 +148,7 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
 
                 return {'Business Name': name, 'Owner / Founder / CEO': owner, 'Phone Number': list(phones)[0] if phones else 'N/A', 'Email Address': ', '.join(list(emails)[:3]) if emails else 'N/A', 'Website': url, 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / About Page': team}
 
-            with ThreadPoolExecutor(max_workers=8) as ex:
+            with ThreadPoolExecutor(max_workers=10) as ex:
                 results = list(ex.map(enrich, items))
             status.empty()
             df = pd.DataFrame(results)
@@ -125,26 +159,3 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
 if 'leads_df' in st.session_state and not st.session_state['leads_df'].empty:
     df = st.session_state['leads_df']
     st.success(f"✅ Found {len(df)} verified businesses!")
-    tab1, tab2, tab3 = st.tabs(["📋 Core Contacts & Decision-Makers", "🌐 Social Profiles & Team Pages", "🔍 Click-to-Inspect Business Card"])
-    with tab1:
-        st.dataframe(df[['Business Name', 'Owner / Founder / CEO', 'Phone Number', 'Email Address', 'Website']], use_container_width=True)
-    with tab2:
-        st.dataframe(df[['Business Name', 'LinkedIn', 'Instagram', 'Facebook', 'Threads', 'Team / About Page']], use_container_width=True)
-    with tab3:
-        selected_biz = st.selectbox("Click to select any business and view full contact card:", df['Business Name'].tolist())
-        row = df[df['Business Name'] == selected_biz].iloc[0]
-        c_left, c_right = st.columns(2)
-        with c_left:
-            st.subheader(row['Business Name'])
-            st.write(f"**👤 Responsible Person (Owner/CEO):** {row['Owner / Founder / CEO']}")
-            st.write(f"**📞 Phone Number:** {row['Phone Number']}")
-            st.write(f"**✉️ Email Address:** {row['Email Address']}")
-            st.write(f"**🌍 Website:** {row['Website']}")
-        with c_right:
-            st.subheader("Social & Leadership Links")
-            st.write(f"**💼 LinkedIn:** {row['LinkedIn']}")
-            st.write(f"**📸 Instagram:** {row['Instagram']}")
-            st.write(f"**📘 Facebook:** {row['Facebook']}")
-            st.write(f"**🧵 Threads:** {row['Threads']}")
-            st.write(f"**👥 Team Page:** {row['Team / About Page']}")
-        st.download_button("📥 Download Complete Master CSV", df.to_csv(index=False).encode('utf-8'), "the_home_of_data_leads.csv", "text/csv", type="primary")
