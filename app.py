@@ -88,7 +88,7 @@ ALIASES = {"united states": "usa", "us": "usa", "united kingdom": "uk", "england
            "united arab emirates": "uae", "ksa": "saudi arabia"}
 OSM_TAGS = {
     "dent": ['"amenity"="dentist"', '"healthcare"="dentist"'],
-    "home care": ['"social_facility"', '"healthcare"="nurse"'],
+    "home care": ['"name"~"home ?(health ?)?care",i'],
     "software": ['"office"="it"', '"office"="software"'],
     "clinic": ['"amenity"="clinic"'], "pharmac": ['"amenity"="pharmacy"'],
     "restaurant": ['"amenity"="restaurant"'], "hotel": ['"tourism"="hotel"'],
@@ -261,23 +261,108 @@ def web_search(niche, region, cities):
     queries = [(q, c) for c in cities for q in (
         f"{niche} in {c} {region}", f"{niche} {c} {region} contact us", f"{niche} company {c} official website")]
     out = []
+    stems = [w.rstrip("s")[:6] for w in niche.split() if w not in ("agencies", "agency", "companies", "company", "services")]
     with ThreadPoolExecutor(3) as pool:
         jobs = {pool.submit(ddg, q, 15): c for q, c in queries}
         for job in as_completed(jobs):
             for hit in job.result():
                 url, title = hit.get("href", ""), hit.get("title", "")
-                if url.startswith("http") and not blocked(url) and not re.match(r"(?i)(the )?(top|best|\d+)\b", title):
+                if any(x in (title + hit.get("body", "")).lower() for x in stems) and url.startswith("http") and not blocked(url) and not re.match(r"(?i)(the )?(top|best|\d+)\b", title):
                     root = f"{urlparse(url).scheme}://{urlparse(url).netloc}/"
                     out.append({"name": "", "title": title, "url": root, "city": jobs[job],
                                 "phone": "", "email": "", "source": "Web search"})
     return out
 
 
+# ---------- US HEALTHCARE REGISTRY (official CMS NPPES API) ----------
+STATE_CODES = dict(zip(STATES, "TX CA FL NY IL GA OH AZ WA PA NC MI CO NJ VA MA".split()))
+TAXONOMY = {"home care": ["Home Health", "In Home Supportive Care"], "home health": ["Home Health"],
+            "hospice": ["Hospice"], "dent": ["Dentist"], "pharmac": ["Pharmacy"], "clinic": ["Clinic/Center"],
+            "nursing": ["Skilled Nursing Facility"], "chiro": ["Chiropractor"]}
+
+
+def npi_search(niche, region, cc, cities, limit):
+    terms = next((v for k, v in TAXONOMY.items() if k in niche), None)
+    if cc != "US" or not terms:
+        return []
+    state = STATE_CODES.get(region.lower())
+    places = [{"state": state}] if state else [{"city": c} for c in cities]
+    out = []
+    for term in terms:
+        for place in places:
+            for skip in range(0, 1200, 200):
+                if len(out) >= limit:
+                    return out
+                try:
+                    res = requests.get("https://npiregistry.cms.hhs.gov/api/", timeout=15, params={
+                        "version": "2.1", "enumeration_type": "NPI-2", "taxonomy_description": term,
+                        "limit": 200, "skip": skip, **place}).json().get("results", [])
+                except (requests.RequestException, ValueError):
+                    break
+                for r in res:
+                    b = r.get("basic", {})
+                    loc = next((a for a in r.get("addresses", []) if a.get("address_purpose") == "LOCATION"), {})
+                    person = f"{b.get('authorized_official_first_name', '')} {b.get('authorized_official_last_name', '')}".title().strip()
+                    title = b.get("authorized_official_title_or_position", "").title()
+                    phones = [loc.get("telephone_number", ""), b.get("authorized_official_telephone_number", "")]
+                    out.append({"name": b.get("organization_name", "").title(), "url": "", "email": "",
+                                "city": loc.get("city", "").title(), "phone": ";".join(filter(None, phones)),
+                                "person": f"{person} ({title or 'Authorized Official'}, NPI registry)" if person else "",
+                                "source": "US NPI Registry"})
+                if len(res) < 200:
+                    break
+    return out
+
+
+# ---------- MATCHING: blank is better than wrong ----------
+GENERIC = set("the and of for llc inc corp ltd company group services service agency agencies home care "
+              "health healthcare clinic center medical dental solutions associates".split())
+
+
+def squash(text):
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"\b(llc|inc|corp|ltd)\b", "", text.lower()))
+
+
+def distinct(name, niche, city):
+    words = re.findall(r"[a-z0-9]+", name.lower())
+    return [w for w in words if len(w) > 2 and w not in GENERIC and w not in niche
+            and w not in city.lower()] or [squash(name)]
+
+
+def own_profile(link, tokens):
+    parts = [x for x in urlparse(link).path.split("/") if x]
+    if "linkedin" in domain(link):
+        parts = parts[1:] if parts[:1] == ["company"] else []
+    if not parts or parts[0].lower() in ("p", "pages", "sharer", "sharer.php", "share", "explore", "reel", "tr", "profile.php", "groups"):
+        return False
+    return any(t in squash(parts[0]) for t in tokens)
+
+
+def find_website(name, city, phone, tokens):
+    for hit in ddg(f'"{name}" {city}', 6):
+        url = hit.get("href", "")
+        if not url.startswith("http") or blocked(url) or not any(t in squash(domain(url)) for t in tokens):
+            continue
+        root = f"{urlparse(url).scheme}://{urlparse(url).netloc}/"
+        html, final = fetch(root)
+        if not html:
+            continue
+        text = BeautifulSoup(html, "html.parser").get_text(" ")
+        tail = re.sub(r"\D", "", phone.split(";")[0])[-10:]
+        if (tail and tail in re.sub(r"\D", "", text)) or (squash(name) in squash(text) and city.lower() in text.lower()):
+            return final
+    return ""
+
+
 # ---------- ENRICHMENT ----------
-def enrich(lead, deep):
+def enrich(lead, deep, niche):
     name, url = lead["name"], lead["url"]
     phones = [p.strip() for p in lead["phone"].split(";") if p.strip() and valid_phone(p)]
     emails, people, social, team = emails_from(lead["email"]), [], {}, ""
+    if lead.get("person"):
+        people.append(lead["person"])
+    if deep and not url and name:
+        url = find_website(name, lead["city"], lead["phone"], distinct(name, niche, lead["city"]))
     html, final = fetch(url) if url else (None, url)
     pages = [(html, final)] if html else []
     if html:
@@ -309,25 +394,26 @@ def enrich(lead, deep):
         emails += emails_from(mailtos + " " + text)
         people += people_from(text)
     name = name or re.split(r"\s[|\-–—:]\s|: ", lead.get("title", ""))[0].strip() or domain(url)
-    token = re.sub(r"[^a-z0-9]", "", name.lower().split()[0])
+    tokens = distinct(name, niche, lead["city"])
+    if url:
+        tokens.append(squash(domain(url).split(".")[0]))
+    social = {k: v for k, v in social.items() if own_profile(v, tokens)}
 
-    if deep and len(token) > 2:
+    if deep:
         for hit in ddg(f'site:linkedin.com/in "{name}" (founder OR CEO OR owner)', 5):
             title, blob = hit.get("title", ""), hit.get("title", "") + " " + hit.get("body", "")
             role = re.search(ROLE, blob)
-            if "linkedin.com/in/" in hit.get("href", "") and token in blob.lower() and role:
+            if "linkedin.com/in/" in hit.get("href", "") and squash(name) in squash(blob) and role:
                 person = re.split(r"\s[\-–|]\s", title)[0].strip()
                 people.append(f"{person} ({role.group().title()}, LinkedIn: verify)")
                 break
-        if len(social) < 2 or not team:
-            for hit in ddg(f'"{name}" {lead["city"]} linkedin instagram facebook team', 10):
+        if len(social) < 2:
+            for hit in ddg(f'"{name}" {lead["city"]} facebook instagram linkedin', 10):
                 link = hit.get("href", "")
-                flat = re.sub(r"[^a-z0-9]", "", urlparse(link).path.lower())
+                blob = (hit.get("title", "") + " " + hit.get("body", "")).lower()
                 for label, host in SOCIALS.items():
-                    if host in domain(link) and token in flat and "/in/" not in link:
+                    if host in domain(link) and own_profile(link, tokens) and lead["city"].lower() in blob:
                         social.setdefault(label, link)
-                if not team and url and domain(link) == domain(url) and re.search("team|leader|about", link):
-                    team = link
 
     phones = uniq(phones, key=lambda p: re.sub(r"\D", "", p)[-10:])
     emails = uniq(emails)
@@ -339,16 +425,17 @@ def enrich(lead, deep):
             "Team Page": team, "Source": lead["source"]}
 
 
-def run_search(query, max_cities, max_leads, deep):
+def run_search(query, max_cities, max_leads, lookups):
     niche, region, cc, cities = parse_query(query)
     cities = cities[:max_cities]
     bar = st.progress(0.05, "Searching OpenStreetMap and the web")
+    npi = npi_search(niche, region, cc, cities, max_leads)
     osm = osm_search(niche, region, cc, cities, max_leads)
     web = web_search(niche, region, cities)
-    st.caption(f"Found {len(osm)} listings on OpenStreetMap and {len(web)} on web search.")
+    st.caption(f"Found {len(npi)} in the US registry, {len(osm)} listings on OpenStreetMap and {len(web)} on web search.")
     if not web and SEARCH_ERRORS:
         st.error(f"Web search failed. Wait 10 minutes, then retry with 2 cities. Details: {SEARCH_ERRORS[-1]}")
-    raw = osm + web
+    raw = npi + osm + web
     found = {}
     for lead in raw:
         key = domain(lead["url"]) if lead["url"] else lead["name"].lower() + lead["phone"]
@@ -356,7 +443,7 @@ def run_search(query, max_cities, max_leads, deep):
             found.setdefault(key, lead)
     batch, rows = list(found.values())[:max_leads], []
     with ThreadPoolExecutor(12) as pool:
-        jobs = [pool.submit(enrich, lead, deep and n < 25) for n, lead in enumerate(batch)]
+        jobs = [pool.submit(enrich, lead, n < lookups, niche) for n, lead in enumerate(batch)]
         for i, job in enumerate(as_completed(jobs), 1):
             try:
                 rows.append(job.result())
@@ -415,8 +502,8 @@ with st.sidebar:
         st.rerun()
     st.subheader("Search depth")
     max_cities = st.slider("Cities per search", 1, 10, 2)
-    max_leads = st.slider("Maximum leads", 10, 300, 30, 10)
-    deep = st.toggle("LinkedIn and social lookup (slow, first 25 leads)", False)
+    max_leads = st.slider("Maximum leads", 10, 1000, 200, 10)
+    lookups = st.slider("Find websites and socials for first", 0, 100, 25, 5)
     st.subheader("Google Sheet sync")
     webhook = st.text_input("Apps Script web app URL", DEFAULT_WEBHOOK, type="password")
     with st.expander("Connect your sheet in 60 seconds"):
@@ -433,7 +520,7 @@ with st.form("search"):
     go = st.form_submit_button("Find leads", type="primary")
 
 if go and query.strip():
-    st.session_state.rows = run_search(query, max_cities, max_leads, deep)
+    st.session_state.rows = run_search(query, max_cities, max_leads, lookups)
     st.session_state.sync = (sync_sheet(webhook.strip(), st.session_state.rows)
                              if webhook.strip() and st.session_state.rows else None)
 
