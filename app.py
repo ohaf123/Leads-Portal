@@ -64,24 +64,20 @@ def expand_queries(raw_q):
 def universal_discover(raw_query, limit):
     found = {}
     sub_queries, note = expand_queries(raw_query)
-    if note:
-        st.info(f"🗺️ {note}")
+    if note: st.info(f"🗺️ {note}")
     per_q = max(12, (limit // len(sub_queries)) + 8)
     for sq in sub_queries:
         for tag in ['"contact us"', '"about us"']:
             try:
                 with DDGS() as ddgs:
                     for r in ddgs.text(f"{sq} {tag}", max_results=per_q):
-                        href = r.get('href', '')
-                        title = r.get('title', '').split('|')[0].split('-')[0].strip()
+                        href, title = r.get('href', ''), r.get('title', '').split('|')[0].split('-')[0].strip()
                         dom = urlparse(href).netloc.lower().replace('www.', '')
                         if href.startswith('http') and dom and not any(b in dom for b in BLOCKED) and dom not in found:
                             found[dom] = {'name': title, 'url': f"{urlparse(href).scheme}://{urlparse(href).netloc}", 'snip': r.get('body', '')}
                 time.sleep(0.4)
-            except Exception:
-                pass
-        if len(found) >= limit:
-            break
+            except Exception: pass
+        if len(found) >= limit: break
     return list(found.values())
 
 if st.button("🔎 Search Universal Data", type="primary", use_container_width=True):
@@ -94,7 +90,7 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
         if not items:
             st.error("Search engine rate-limited this request—wait 10 seconds and click Search again!")
         else:
-            status.info(f"🕵️ Deep-crawling {len(items)} real business websites for Phones, Emails, Socials & Owner/CEO...")
+            status.info(f"🕵️ Deep-crawling {len(items)} websites for Phones, Emails, Socials & Owner/CEO...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
 
             def enrich(b):
@@ -110,8 +106,7 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                         soup = BeautifulSoup(res.text, 'html.parser')
                         if soup.title and soup.title.string:
                             t = soup.title.string.split('|')[0].split('-')[0].strip()
-                            if 2 < len(t) < 55 and not any(x in t.lower() for x in ['access denied', '403', '404', 'blocked']):
-                                name = t
+                            if 2 < len(t) < 55 and not any(x in t.lower() for x in ['access denied', '403', '404', 'blocked']): name = t
                         for a in soup.find_all('a', href=True):
                             h = a['href'].strip()
                             if h.lower().startswith('mailto:'): extract_contacts(h.split(':', 1)[1].split('?')[0], emails, phones)
@@ -131,10 +126,8 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                                 if owner == 'N/A':
                                     m = EXEC_RE.search(BeautifulSoup(p_txt, 'html.parser').get_text(" ", strip=True))
                                     if m: owner = m.group(0).strip()
-                            except Exception:
-                                pass
-                except Exception:
-                    pass
+                            except Exception: pass
+                except Exception: pass
 
                 if hunt_owners and owner == 'N/A':
                     try:
@@ -143,8 +136,7 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                             ph = list(ddgs.text(f'"{name}" (Founder OR CEO OR Owner) site:{li_dom}', max_results=1))
                             if ph and li_dom in ph[0].get('href', ''):
                                 owner = f"{ph[0]['title'].split('-')[0].strip()} ({ph[0]['href']})"
-                    except Exception:
-                        pass
+                    except Exception: pass
 
                 return {'Business Name': name, 'Owner / Founder / CEO': owner, 'Phone Number': list(phones)[0] if phones else 'N/A', 'Email Address': ', '.join(list(emails)[:3]) if emails else 'N/A', 'Website': url, 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / About Page': team}
 
@@ -159,3 +151,5 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
 if 'leads_df' in st.session_state and not st.session_state['leads_df'].empty:
     df = st.session_state['leads_df']
     st.success(f"✅ Found {len(df)} verified businesses!")
+    tab1, tab2, tab3 = st.tabs(["📋 Core Contacts & Decision-Makers", "🌐 Social Profiles & Team Pages", "🔍 Click-to-Inspect Business Card"])
+    with tab1:
