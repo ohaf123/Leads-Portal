@@ -1,5 +1,5 @@
 streamlit
-duckduckgo-search
+ddgs
 beautifulsoup4
 pandas
 requests
