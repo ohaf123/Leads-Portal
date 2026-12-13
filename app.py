@@ -11,7 +11,6 @@ st.title("🔎 The Home of Data")
 st.caption("Universal B2B Search Engine — Search any business, industry, city, state, or 30+ countries worldwide.")
 
 query_input = st.text_input("Search Bar", label_visibility="collapsed", placeholder="Search anything... e.g., home care agencies in Texas, software houses in Pakistan, real estate in UAE")
-
 c_opt1, c_opt2, c_opt3 = st.columns(3)
 only_verified = c_opt1.checkbox("Hide empty rows (require Phone, Email, or Socials)", value=True)
 hunt_owners = c_opt2.checkbox("Deep-Hunt Owner / Founder / CEO", value=True)
@@ -47,14 +46,11 @@ def extract_contacts(text, emails, phones):
         if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry', 'example.com', 'wixpress', 'domain.com', 'noreply', 'no-reply', 'doe@']):
             if not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])): emails.add(e)
     for ph in PHONE_RE.findall(text):
-        clean_p = ph.strip()
-        digits = re.sub(r'\D', '', clean_p)
-        if '.' not in clean_p and not re.match(r'^20\d{2}-\d{2}-\d{2}', clean_p) and len(set(digits)) > 3 and not any(f in digits for f in ['1234567', '0000000', '9999999', '55501']):
-            phones.add(clean_p)
+        clean_p = ph.strip(); digits = re.sub(r'\D', '', clean_p)
+        if '.' not in clean_p and not re.match(r'^20\d{2}-\d{2}-\d{2}', clean_p) and len(set(digits)) > 3 and not any(f in digits for f in ['1234567', '0000000', '9999999', '55501']): phones.add(clean_p)
 
 def expand_queries(raw_q):
-    clean_q = re.sub(r'^[•\-\*\s]+', '', raw_q).strip()
-    low_q = clean_q.lower()
+    clean_q = re.sub(r'^[•\-\*\s]+', '', raw_q).strip(); low_q = clean_q.lower()
     for reg, cities in sorted(REGIONS.items(), key=lambda x: -len(x[0])):
         if re.search(rf'\b{re.escape(reg)}\b', low_q):
             niche = re.sub(rf'\b(in|across|near)?\s*{re.escape(reg)}\b', '', low_q).strip()
@@ -80,18 +76,14 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
             if len(found) >= scan_limit: break
 
         items = list(found.values())[:scan_limit]
-        if not items:
-            status.empty(); st.error("Search engine asked for a brief cooldown—wait 10 seconds and click Search again!")
+        if not items: status.empty(); st.error("Search engine asked for a brief cooldown—wait 10 seconds and click Search again!")
         else:
             status.info(f"🕵️ Fast-crawling {len(items)} websites in parallel (~8 seconds)...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
             def enrich(b):
-                name, url = b['name'], b['url']
-                emails, phones = set(), set()
-                extract_contacts(b['snip'], emails, phones)
+                name, url = b['name'], b['url']; emails, phones = set(), set(); extract_contacts(b['snip'], emails, phones)
                 li, ig, fb, th, team, owner = None, None, None, None, None, 'N/A'
-                dom = urlparse(url).netloc.lower().replace('www.', '')
-                pages = [url]
+                dom = urlparse(url).netloc.lower().replace('www.', ''); pages = [url]
                 try:
                     res = requests.get(url, headers=hdrs, timeout=5)
                     if res.status_code == 200:
@@ -108,28 +100,22 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                             if 'linkedin.com' in low and not li: li = full
                             elif 'instagram.com' in low and not ig: ig = full
                             elif 'facebook.com' in low and not fb: fb = full
-                          with ThreadPoolExecutor(max_workers=12) as ex: results = list(ex.map(enrich, items))
-            status.empty()
-            df = pd.DataFrame(results)
-            if only_verified and not df.empty: df = df[(df['Email Address'] != 'N/A') | (df['Phone Number'] != 'N/A') | df['LinkedIn'].notna() | df['Instagram'].notna() | df['Facebook'].notna()]
-            st.session_state['leads_df'] = df
-
-if 'leads_df' in st.session_state and not st.session_state['leads_df'].empty:
-    df = st.session_state['leads_df']
-    st.success(f"✅ Found {len(df)} verified businesses!")
-    link_cols = {c: st.column_config.LinkColumn(c) for c in ['Website', 'LinkedIn', 'Instagram', 'Facebook', 'Threads', 'Team / About Page']}
-    t1, t2, t3 = st.tabs(["📋 Core Contacts & Decision-Makers", "🌐 Social Profiles & Team Pages", "🔍 Click-to-Inspect Business Card"])
-    with t1: st.dataframe(df[['Business Name', 'Owner / Founder / CEO', 'Phone Number', 'Email Address', 'Website']], column_config=link_cols, use_container_width=True)
-    with t2: st.dataframe(df[['Business Name', 'LinkedIn', 'Instagram', 'Facebook', 'Threads', 'Team / About Page']], column_config=link_cols, use_container_width=True)
-    with t3:
-        biz = st.selectbox("Click to select any business and view full contact card:", df['Business Name'].tolist())
-        r = df[df['Business Name'] == biz].iloc[0]
-        c1, c2 = st.columns(2)
-        c1.subheader(r['Business Name']); c1.write(f"**👤 Owner/CEO:** {r['Owner / Founder / CEO']}"); c1.write(f"**📞 Phone:** {r['Phone Number']}"); c1.write(f"**✉️ Email:** {r['Email Address']}"); c1.write(f"**🌍 Website:** {r['Website']}")
-        c2.subheader("Social & Team Links"); c2.write(f"**💼 LinkedIn:** {r['LinkedIn'] or 'N/A'}"); c2.write(f"**📸 Instagram:** {r['Instagram'] or 'N/A'}"); c2.write(f"**📘 Facebook:** {r['Facebook'] or 'N/A'}"); c2.write(f"**🧵 Threads:** {r['Threads'] or 'N/A'}"); c2.write(f"**👥 Team Page:** {r['Team / About Page'] or 'N/A'}")
-    st.download_button("📥 Download Complete Master CSV", df.to_csv(index=False).encode('utf-8'), "the_home_of_data_leads.csv", "text/csv", type="primary")
-
+                            elif 'threads.net' in low and not th: th = full
+                            elif any(w in low for w in ['team', 'about', 'leadership', 'founder']) and not team: team = full
+                        for pg in pages:
+                            try:
+                                p_txt = requests.get(pg, headers=hdrs, timeout=4).text; extract_contacts(p_txt, emails, phones)
+                                if owner == 'N/A':
+                                    m = EXEC_RE.search(BeautifulSoup(p_txt, 'html.parser').get_text(" ", strip=True))
+                                    if m: owner = m.group(0).strip()
+                            except Exception: pass
+                except Exception: pass
+                if hunt_owners and owner == 'N/A':
+                    try:
+                        li_dom = "".join(["linkedin", ".com/in"])
+                        with DDGS() as ddgs:
                             ph = list(ddgs.text(f'"{name}" (Founder OR CEO OR Owner) site:{li_dom}', max_results=1))
                             if ph and li_dom in ph[0].get('href', ''): owner = f"{ph[0]['title'].split('-')[0].strip()} ({ph[0]['href']})"
                     except Exception: pass
                 return {'Business Name': name, 'Owner / Founder / CEO': owner, 'Phone Number': list(phones)[0] if phones else 'N/A', 'Email Address': ', '.join(list(emails)[:3]) if emails else 'N/A', 'Website': url, 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / About Page': team}
+            with ThreadPoolExecutor(max_workers=12) as ex: results = list(ex.map(enrich, items))
