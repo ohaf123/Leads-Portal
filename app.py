@@ -5,7 +5,7 @@ from bs4 import BeautifulSoup
 from ddgs import DDGS
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import re
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, parse_qs, unquote
 import time
 
 # ==========================================
@@ -25,54 +25,46 @@ LOCATION_HUBS = {
         "Houston, TX", "Dallas, TX", "Austin, TX", "San Antonio, TX", "Fort Worth, TX",
         "El Paso, TX", "Arlington, TX", "Corpus Christi, TX", "Plano, TX", "Lubbock, TX",
         "Laredo, TX", "Irving, TX", "Garland, TX", "Frisco, TX", "McKinney, TX",
-        "Amarillo, TX", "Grand Prairie, TX", "Brownsville, TX", "Killeen, TX", "Pasadena, TX",
-        "Mesquite, TX", "McAllen, TX", "Denton, TX", "Waco, TX", "Midland, TX"
+        "Amarillo, TX", "Grand Prairie, TX", "Brownsville, TX", "Killeen, TX", "Pasadena, TX"
     ],
     "california": [
         "Los Angeles, CA", "San Diego, CA", "San Jose, CA", "San Francisco, CA", "Fresno, CA",
         "Sacramento, CA", "Long Beach, CA", "Oakland, CA", "Bakersfield, CA", "Anaheim, CA",
         "Santa Ana, CA", "Riverside, CA", "Stockton, CA", "Irvine, CA", "Chula Vista, CA",
-        "Fremont, CA", "San Bernardino, CA", "Modesto, CA", "Fontana, CA", "Moreno Valley, CA",
-        "Glendale, CA", "Huntington Beach, CA", "Santa Clarita, CA", "Garden Grove, CA", "Oceanside, CA"
+        "Fremont, CA", "San Bernardino, CA", "Modesto, CA", "Fontana, CA", "Glendale, CA"
     ],
     "florida": [
         "Jacksonville, FL", "Miami, FL", "Tampa, FL", "Orlando, FL", "St. Petersburg, FL",
         "Hialeah, FL", "Port St. Lucie, FL", "Cape Coral, FL", "Tallahassee, FL", "Fort Lauderdale, FL",
-        "Pembroke Pines, FL", "Hollywood, FL", "Gainesville, FL", "Miramar, FL", "Coral Springs, FL",
-        "Palm Bay, FL", "West Palm Beach, FL", "Clearwater, FL", "Lakeland, FL", "Pompano Beach, FL",
-        "Miami Gardens, FL", "Davie, FL", "Boca Raton, FL", "Sunrise, FL", "Deltona, FL"
+        "Pembroke Pines, FL", "Hollywood, FL", "Gainesville, FL", "Miramar, FL", "West Palm Beach, FL",
+        "Clearwater, FL", "Lakeland, FL", "Boca Raton, FL", "Sunrise, FL", "Deltona, FL"
     ],
     "new york": [
         "New York City, NY", "Brooklyn, NY", "Queens, NY", "Bronx, NY", "Staten Island, NY",
         "Buffalo, NY", "Rochester, NY", "Yonkers, NY", "Syracuse, NY", "Albany, NY",
-        "New Rochelle, NY", "Mount Vernon, NY", "Schenectady, NY", "Utica, NY", "White Plains, NY",
-        "Hempstead, NY", "Troy, NY", "Niagara Falls, NY", "Binghamton, NY", "Long Beach, NY"
+        "New Rochelle, NY", "Mount Vernon, NY", "Schenectady, NY", "Utica, NY", "White Plains, NY"
     ],
     "usa": [
         "New York, NY", "Los Angeles, CA", "Chicago, IL", "Houston, TX", "Phoenix, AZ",
         "Philadelphia, PA", "San Antonio, TX", "San Diego, CA", "Dallas, TX", "Austin, TX",
         "Jacksonville, FL", "Fort Worth, TX", "Columbus, OH", "Charlotte, NC", "Indianapolis, IN",
-        "San Francisco, CA", "Seattle, WA", "Denver, CO", "Nashville, TN", "Oklahoma City, OK",
-        "Boston, MA", "Las Vegas, NV", "Portland, OR", "Atlanta, GA", "Miami, FL"
+        "San Francisco, CA", "Seattle, WA", "Denver, CO", "Boston, MA", "Atlanta, GA", "Miami, FL"
     ],
     "united states": [
         "New York, NY", "Los Angeles, CA", "Chicago, IL", "Houston, TX", "Phoenix, AZ",
         "Philadelphia, PA", "San Antonio, TX", "San Diego, CA", "Dallas, TX", "Austin, TX",
         "Jacksonville, FL", "Fort Worth, TX", "Columbus, OH", "Charlotte, NC", "Indianapolis, IN",
-        "San Francisco, CA", "Seattle, WA", "Denver, CO", "Nashville, TN", "Oklahoma City, OK",
-        "Boston, MA", "Las Vegas, NV", "Portland, OR", "Atlanta, GA", "Miami, FL"
+        "San Francisco, CA", "Seattle, WA", "Denver, CO", "Boston, MA", "Atlanta, GA", "Miami, FL"
     ],
     "uk": [
         "London, UK", "Birmingham, UK", "Manchester, UK", "Leeds, UK", "Glasgow, UK",
         "Liverpool, UK", "Bristol, UK", "Sheffield, UK", "Edinburgh, UK", "Leicester, UK",
-        "Coventry, UK", "Bradford, UK", "Cardiff, UK", "Belfast, UK", "Nottingham, UK",
-        "Kingston upon Hull, UK", "Newcastle upon Tyne, UK", "Stoke-on-Trent, UK", "Southampton, UK", "Derby, UK"
+        "Coventry, UK", "Bradford, UK", "Cardiff, UK", "Belfast, UK", "Nottingham, UK"
     ],
     "united kingdom": [
         "London, UK", "Birmingham, UK", "Manchester, UK", "Leeds, UK", "Glasgow, UK",
         "Liverpool, UK", "Bristol, UK", "Sheffield, UK", "Edinburgh, UK", "Leicester, UK",
-        "Coventry, UK", "Bradford, UK", "Cardiff, UK", "Belfast, UK", "Nottingham, UK",
-        "Kingston upon Hull, UK", "Newcastle upon Tyne, UK", "Stoke-on-Trent, UK", "Southampton, UK", "Derby, UK"
+        "Coventry, UK", "Bradford, UK", "Cardiff, UK", "Belfast, UK", "Nottingham, UK"
     ],
     "pakistan": [
         "Karachi, Pakistan", "Lahore, Pakistan", "Islamabad, Pakistan", "Rawalpindi, Pakistan", "Faisalabad, Pakistan",
@@ -81,38 +73,31 @@ LOCATION_HUBS = {
     ],
     "uae": [
         "Dubai, UAE", "Abu Dhabi, UAE", "Sharjah, UAE", "Al Ain, UAE", "Ajman, UAE",
-        "Ras Al Khaimah, UAE", "Fujairah, UAE", "Umm Al Quwain, UAE", "Dubai Marina, UAE", "Business Bay Dubai, UAE",
-        "Deira Dubai, UAE", "JLT Dubai, UAE", "Al Barsha Dubai, UAE", "Khalifa City Abu Dhabi, UAE", "Mussafah Abu Dhabi, UAE"
+        "Ras Al Khaimah, UAE", "Fujairah, UAE", "Umm Al Quwain, UAE", "Dubai Marina, UAE", "Business Bay Dubai, UAE"
     ],
     "saudi arabia": [
         "Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Mecca, Saudi Arabia", "Medina, Saudi Arabia", "Dammam, Saudi Arabia",
-        "Khobar, Saudi Arabia", "Tabuk, Saudi Arabia", "Buraidah, Saudi Arabia", "Khamis Mushait, Saudi Arabia", "Abha, Saudi Arabia",
-        "Najran, Saudi Arabia", "Jubail, Saudi Arabia", "Yanbu, Saudi Arabia", "Taif, Saudi Arabia", "Hail, Saudi Arabia"
+        "Khobar, Saudi Arabia", "Tabuk, Saudi Arabia", "Buraidah, Saudi Arabia", "Abha, Saudi Arabia", "Jubail, Saudi Arabia"
     ],
     "qatar": [
-        "Doha, Qatar", "Al Rayyan, Qatar", "Al Wakrah, Qatar", "Al Khor, Qatar", "Lusail, Qatar",
-        "Umm Salal, Qatar", "West Bay Doha, Qatar", "Al Sadd Doha, Qatar"
+        "Doha, Qatar", "Al Rayyan, Qatar", "Al Wakrah, Qatar", "Al Khor, Qatar", "Lusail, Qatar"
     ],
     "canada": [
         "Toronto, Canada", "Montreal, Canada", "Vancouver, Canada", "Calgary, Canada", "Edmonton, Canada",
-        "Ottawa, Canada", "Winnipeg, Canada", "Quebec City, Canada", "Hamilton, Canada", "Kitchener, Canada",
-        "London, Canada", "Victoria, Canada", "Halifax, Canada", "Oshawa, Canada", "Windsor, Canada"
+        "Ottawa, Canada", "Winnipeg, Canada", "Quebec City, Canada", "Hamilton, Canada", "Kitchener, Canada"
     ],
     "australia": [
         "Sydney, Australia", "Melbourne, Australia", "Brisbane, Australia", "Perth, Australia", "Adelaide, Australia",
-        "Gold Coast, Australia", "Canberra, Australia", "Newcastle, Australia", "Wollongong, Australia", "Logan City, Australia",
-        "Geelong, Australia", "Hobart, Australia", "Townsville, Australia", "Cairns, Australia", "Darwin, Australia"
+        "Gold Coast, Australia", "Canberra, Australia", "Newcastle, Australia", "Wollongong, Australia", "Hobart, Australia"
     ],
     "india": [
         "Mumbai, India", "Delhi, India", "Bengaluru, India", "Hyderabad, India", "Ahmedabad, India",
         "Chennai, India", "Kolkata, India", "Surat, India", "Pune, India", "Jaipur, India",
-        "Lucknow, India", "Kanpur, India", "Nagpur, India", "Indore, India", "Thane, India",
-        "Bhopal, India", "Visakhapatnam, India", "Patna, India", "Vadodara, India", "Gurugram, India"
+        "Lucknow, India", "Kanpur, India", "Nagpur, India", "Indore, India", "Gurugram, India"
     ],
     "germany": [
         "Berlin, Germany", "Hamburg, Germany", "Munich, Germany", "Cologne, Germany", "Frankfurt, Germany",
-        "Stuttgart, Germany", "Dusseldorf, Germany", "Leipzig, Germany", "Dortmund, Germany", "Essen, Germany",
-        "Bremen, Germany", "Dresden, Germany", "Hanover, Germany", "Nuremberg, Germany", "Duisburg, Germany"
+        "Stuttgart, Germany", "Dusseldorf, Germany", "Leipzig, Germany", "Dortmund, Germany", "Essen, Germany"
     ],
     "france": [
         "Paris, France", "Marseille, France", "Lyon, France", "Toulouse, France", "Nice, France",
@@ -144,16 +129,14 @@ LOCATION_HUBS = {
     ]
 }
 
-CITY_ZONES = [
-    "", "Downtown", "North", "South", "East", "West", "Central", "Metro Area"
-]
+CITY_ZONES = ["", "Downtown", "North", "South", "East", "West", "Central", "Metro Area"]
 
-# Non-business sites & pure lead brokers to ignore, while allowing public directory snippets to feed us business names/websites
 NON_BUSINESS_DOMAINS = {
     "zoominfo.com", "apollo.io", "lusha.com", "linkedin.com", "facebook.com",
     "instagram.com", "twitter.com", "x.com", "threads.net", "youtube.com",
     "tiktok.com", "pinterest.com", "glassdoor.com", "indeed.com", "wikipedia.org",
-    "reddit.com", "quora.com", "medium.com", "google.com", "bing.com", "yahoo.com"
+    "reddit.com", "quora.com", "medium.com", "google.com", "bing.com", "yahoo.com",
+    "duckduckgo.com", "microsoft.com", "apple.com", "amazon.com", "github.com"
 }
 
 DIRECTORY_DOMAINS = {
@@ -199,9 +182,9 @@ def parse_and_slice_query(raw_query: str):
         return raw_query, [raw_query], "Custom Query", False
 
 # ==========================================
-# SOURCE 1: OPENSTREETMAP + OPEN-METEO LIVE MAP DIRECTORY
+# SOURCE 1: OPENSTREETMAP + OPEN-METEO (BROAD + SMART FALLBACK)
 # ==========================================
-def discover_osm_leads(niche: str, hubs: list, max_hubs: int = 12):
+def discover_osm_leads(niche: str, hubs: list, max_hubs: int = 10):
     osm_leads = {}
     stop_words = {"in", "the", "and", "for", "of", "services", "service", "agency", "agencies", "company", "companies", "solutions", "group", "inc", "llc"}
     keywords = [w.lower() for w in re.findall(r"\w+", niche) if len(w) > 2 and w.lower() not in stop_words]
@@ -271,7 +254,7 @@ def discover_osm_leads(niche: str, hubs: list, max_hubs: int = 12):
             pass
         return local_results
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=6) as ex:
         futures = [ex.submit(fetch_hub_osm, h) for h in hubs[:max_hubs]]
         for f in as_completed(futures):
             osm_leads.update(f.result())
@@ -279,19 +262,80 @@ def discover_osm_leads(niche: str, hubs: list, max_hubs: int = 12):
     return osm_leads
 
 # ==========================================
-# SOURCE 2: PARALLEL LIVE SEARCH ENGINE + PUBLIC DIRECTORY HARVESTER
+# SOURCE 2: DUAL-ENGINE WEB DISCOVERY (DDGS + DIRECT HTML SEARCH FALLBACK)
 # ==========================================
+def search_ddg_html_direct(query_str: str):
+    """Direct HTML scraper fallback for DuckDuckGo when cloud IPs get blocked by the ddgs API wrapper."""
+    hits = []
+    try:
+        resp = requests.post(
+            "https://html.duckduckgo.com/html/",
+            data={"q": query_str},
+            headers=HEADERS,
+            timeout=8
+        )
+        if resp.status_code == 200:
+            soup = BeautifulSoup(resp.text, "html.parser")
+            for res in soup.select(".result"):
+                a = res.select_one("a.result__a")
+                snip = res.select_one(".result__snippet")
+                if not a:
+                    continue
+                raw_href = a.get("href", "")
+                if "uddg=" in raw_href:
+                    qs = parse_qs(urlparse(raw_href).query)
+                    href = unquote(qs.get("uddg", [""])[0])
+                else:
+                    href = raw_href
+                title = a.get_text(" ", strip=True)
+                body = snip.get_text(" ", strip=True) if snip else ""
+                if href.startswith("http"):
+                    hits.append({"href": href, "title": title, "body": body})
+    except Exception:
+        pass
+    return hits
+
+def search_yahoo_html_direct(query_str: str):
+    """Secondary search engine fallback (Yahoo Web Search HTML) for cloud IP resilience."""
+    hits = []
+    try:
+        resp = requests.get(
+            "https://search.yahoo.com/search",
+            params={"p": query_str, "n": 30},
+            headers=HEADERS,
+            timeout=8
+        )
+        if resp.status_code == 200:
+            soup = BeautifulSoup(resp.text, "html.parser")
+            for item in soup.select("div.algo"):
+                a = item.select_one("h3.title a") or item.select_one("a")
+                snip = item.select_one("div.compText")
+                if not a:
+                    continue
+                raw_href = a.get("href", "")
+                if "RU=" in raw_href:
+                    m = re.search(r"/RU=([^/]+)/", raw_href)
+                    href = unquote(m.group(1)) if m else raw_href
+                else:
+                    href = raw_href
+                title = a.get_text(" ", strip=True)
+                body = snip.get_text(" ", strip=True) if snip else ""
+                if href.startswith("http"):
+                    hits.append({"href": href, "title": title, "body": body})
+    except Exception:
+        pass
+    return hits
+
 def discover_web_and_directories(niche: str, hubs: list, target_count: int = 1000):
     web_leads = {}
     directory_pages = []
+    diag_counts = {"ddgs_api": 0, "ddg_html": 0, "yahoo_html": 0}
 
     query_templates = [
         "{niche} {hub}",
         "{niche} in {hub}",
-        "{niche} {hub} contact email phone",
-        "best {niche} {hub}",
-        "{niche} services {hub}",
-        "{niche} company {hub}"
+        "{niche} {hub} contact email",
+        "best {niche} {hub}"
     ]
 
     all_queries = []
@@ -299,21 +343,39 @@ def discover_web_and_directories(niche: str, hubs: list, target_count: int = 100
         for hub in hubs:
             all_queries.append((hub, tpl.format(niche=niche, hub=hub)))
 
-    max_queries = min(len(all_queries), 45 if target_count >= 500 else 24)
+    max_queries = min(len(all_queries), 36 if target_count >= 500 else 20)
 
-    def run_ddg_query(hub_and_q):
+    def execute_resilient_search(hub_and_q):
         hub, q = hub_and_q
         hits = []
+        # 1. Try ddgs library first
         try:
             with DDGS() as ddgs:
-                hits = list(ddgs.text(q, max_results=30))
+                api_hits = list(ddgs.text(q, max_results=25))
+                if api_hits:
+                    hits.extend(api_hits)
+                    diag_counts["ddgs_api"] += len(api_hits)
         except Exception:
             pass
+
+        # 2. If cloud IP was throttled by ddgs library, use direct DuckDuckGo HTML endpoint
+        if not hits:
+            html_hits = search_ddg_html_direct(q)
+            if html_hits:
+                hits.extend(html_hits)
+                diag_counts["ddg_html"] += len(html_hits)
+
+        # 3. Secondary fallback to Yahoo Search HTML if needed
+        if not hits:
+            y_hits = search_yahoo_html_direct(q)
+            if y_hits:
+                hits.extend(y_hits)
+                diag_counts["yahoo_html"] += len(y_hits)
+
         return hub, hits
 
-    # Run search queries concurrently in small batches for speed without rate-limit bans
     with ThreadPoolExecutor(max_workers=4) as executor:
-        futures = [executor.submit(run_ddg_query, item) for item in all_queries[:max_queries]]
+        futures = [executor.submit(execute_resilient_search, item) for item in all_queries[:max_queries]]
         for future in as_completed(futures):
             if len(web_leads) >= target_count:
                 break
@@ -333,7 +395,6 @@ def discover_web_and_directories(niche: str, hubs: list, target_count: int = 100
                 if any(domain.endswith(ext) for ext in [".gov", ".edu", ".mil"]):
                     continue
 
-                # If it's a public directory page (Yelp, YellowPages, Clutch, etc.), queue it to harvest outbound company links
                 if any(d in domain for d in DIRECTORY_DOMAINS):
                     if len(directory_pages) < 25:
                         directory_pages.append((hub, href))
@@ -358,12 +419,12 @@ def discover_web_and_directories(niche: str, hubs: list, target_count: int = 100
                         "Snippet": f"{title} {body}"
                     }
 
-    # Harvest outbound official business websites listed inside top public directory pages
+    # Harvest outbound official business websites listed inside public directories
     def scrape_directory_page(hub_and_url):
         hub, dir_url = hub_and_url
         extracted = {}
         try:
-            resp = requests.get(dir_url, headers=HEADERS, timeout=4)
+            resp = requests.get(dir_url, headers=HEADERS, timeout=4.5)
             if resp.status_code == 200:
                 soup = BeautifulSoup(resp.text, "html.parser")
                 for a in soup.find_all("a", href=True):
@@ -404,7 +465,7 @@ def discover_web_and_directories(niche: str, hubs: list, target_count: int = 100
                     if dom not in web_leads:
                         web_leads[dom] = item
 
-    return web_leads
+    return web_leads, diag_counts
 
 # ==========================================
 # DATA EXTRACTION HELPERS (PHONES, EMAILS, SOCIALS, LEADERS)
@@ -572,7 +633,6 @@ def enrich_single_business(lead: dict):
                 if guess not in visited and guess not in discovered_subpages:
                     discovered_subpages.append(guess)
 
-            # Check if we still need email, phone, or socials before hitting subpages (keeps scraping ultra-fast)
             p_check, _ = extract_phones(all_text, all_html, lead.get("Seed Phone", ""))
             e_check = extract_emails(all_text, all_html, lead.get("Seed Email", ""))
             needs_more = (p_check == "Not Found") or (e_check == "Not Found") or (not socials["LinkedIn"] and not socials["Facebook"])
@@ -628,7 +688,7 @@ with st.container():
     with col1:
         query = st.text_input(
             "Search Businesses Worldwide",
-            placeholder='Search anything: e.g. "home care agencies in Texas", "software houses in Lahore", "dental clinics in Dubai"',
+            placeholder='Search anything: e.g. "home care agencies in California", "software houses in Lahore", "dental clinics in Dubai"',
             label_visibility="collapsed"
         )
     with col2:
@@ -654,18 +714,17 @@ if search_clicked and query.strip():
 
     st.info(f"⚡ **{mode_tag} ({region_label}):** Scanning **{niche}** across **{len(hubs)} hubs/zones** in real time...")
 
-    # Live streaming placeholders so users see results within seconds
     status_line = st.empty()
     progress_bar = st.progress(0)
     live_table_placeholder = st.empty()
 
-    status_line.markdown("⏳ **Step 1/2:** Discovering live business websites & public directory listings...")
+    status_line.markdown("⏳ **Step 1/2:** Querying Map Directories + Multi-Engine Web Discovery (DDG API, DDG HTML, Yahoo HTML)...")
 
     with ThreadPoolExecutor(max_workers=2) as discovery_pool:
-        fut_osm = discovery_pool.submit(discover_osm_leads, niche, hubs, 12 if is_large_region else 4)
+        fut_osm = discovery_pool.submit(discover_osm_leads, niche, hubs, 10 if is_large_region else 4)
         fut_web = discovery_pool.submit(discover_web_and_directories, niche, hubs, max_leads)
         osm_results = fut_osm.result()
-        web_results = fut_web.result()
+        web_results, diag_counts = fut_web.result()
 
     combined = {**osm_results, **web_results}
     target_list = list(combined.values())[:max_leads]
@@ -673,9 +732,14 @@ if search_clicked and query.strip():
     if not target_list:
         progress_bar.empty()
         status_line.empty()
-        st.warning("No matching business websites were returned for that query. Try a broader term like 'home care Texas' or 'software company Lahore'.")
+        st.error(
+            f"0 domains returned across all engines (Map: {len(osm_results)}, DDG API: {diag_counts['ddgs_api']}, DDG HTML: {diag_counts['ddg_html']}, Yahoo HTML: {diag_counts['yahoo_html']}). "
+            "Streamlit Cloud's shared IP may have temporarily rate-limited search engines—wait 30 seconds or try a broader keyword."
+        )
     else:
-        status_line.markdown(f"🔥 **Step 2/2:** Deep-scraping **{len(target_list):,}** live business websites across **32 parallel workers**...")
+        status_line.markdown(
+            f"🔥 **Step 2/2:** Discovered **{len(target_list):,}** websites (Map: {len(osm_results)}, Web: {len(web_results)}). Deep-scraping across **32 parallel workers**..."
+        )
         enriched_records = []
 
         with ThreadPoolExecutor(max_workers=32) as executor:
@@ -687,7 +751,6 @@ if search_clicked and query.strip():
                 except Exception:
                     pass
 
-                # Stream live preview every 15 completed businesses so the user sees data within seconds
                 if idx % 15 == 0 or idx == total:
                     progress_bar.progress(idx / total)
                     elapsed_now = time.time() - start_time
@@ -705,7 +768,6 @@ if search_clicked and query.strip():
         st.session_state.last_elapsed = total_elapsed
         st.session_state.leads_df = pd.DataFrame(enriched_records)
 
-        # Clear temporary live-stream widgets and render full tabbed search engine view
         progress_bar.empty()
         live_table_placeholder.empty()
         status_line.success(f"✅ **Live Scrape Complete:** Extracted **{len(enriched_records):,}** updated business records in **{total_elapsed:.1f} seconds**!")
@@ -723,7 +785,6 @@ if not st.session_state.leads_df.empty:
     m4.metric("With Social Profiles", f"{len(df[(df['LinkedIn'] != 'Not Found') | (df['Facebook'] != 'Not Found') | (df['Instagram'] != 'Not Found')]):,}")
     m5.metric("Leaders / Owners", f"{len(df[df['Decision-Maker / Leader'] != 'Not Listed']):,}")
 
-    # Instant keyword filter inside results like a search engine
     filter_col1, filter_col2 = st.columns([3, 1])
     with filter_col1:
         sub_filter = st.text_input("🔎 Filter extracted results by keyword, city, email, or phone:", placeholder="Type to filter live results...")
