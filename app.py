@@ -1,6 +1,5 @@
 import streamlit as st
-import re, requests
-import pandas as pd
+import re, requests, pandas as pd
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin, urlparse
 from ddgs import DDGS
@@ -11,30 +10,24 @@ st.title("🔎 The Home of Data")
 st.caption("Universal B2B Search Engine — Search any business, industry, city, state, or 30+ countries worldwide.")
 
 query_input = st.text_input("Search Bar", label_visibility="collapsed", placeholder="Search anything... e.g., home care agencies in California, software houses in Pakistan, real estate in UAE")
-c_opt1, c_opt2, c_opt3 = st.columns(3)
-only_verified = c_opt1.checkbox("Hide empty rows (require Phone, Email, or Socials)", value=True)
-hunt_owners = c_opt2.checkbox("Deep-Hunt Owner / Founder / CEO", value=True)
-scan_limit = c_opt3.slider("Max businesses to scan", 10, 60, 35)
+c1, c2, c3 = st.columns(3)
+only_verified = c1.checkbox("Hide empty rows (require Phone, Email, or Socials)", value=True)
+hunt_owners = c2.checkbox("Deep-Hunt Owner / Founder / CEO", value=True)
+scan_limit = c3.slider("Max businesses to scan", 10, 60, 30)
 
 REGIONS = {
     'usa': ['New York NY', 'Los Angeles CA', 'Chicago IL', 'Houston TX'], 'united states': ['New York NY', 'Los Angeles CA', 'Houston TX', 'Miami FL'],
     'texas': ['Houston TX', 'Dallas TX', 'Austin TX', 'San Antonio TX'], 'california': ['Los Angeles CA', 'San Francisco CA', 'San Diego CA', 'Sacramento CA'],
     'florida': ['Miami FL', 'Orlando FL', 'Tampa FL', 'Jacksonville FL'], 'new york': ['New York NY', 'Brooklyn NY', 'Buffalo NY'],
     'uk': ['London UK', 'Manchester UK', 'Birmingham UK', 'Leeds UK'], 'united kingdom': ['London UK', 'Manchester UK', 'Birmingham UK'],
-    'pakistan': ['Islamabad Pakistan', 'Lahore Pakistan', 'Karachi Pakistan', 'Rawalpindi Pakistan'],
-    'uae': ['Dubai UAE', 'Abu Dhabi UAE', 'Sharjah UAE'], 'saudi arabia': ['Riyadh Saudi Arabia', 'Jeddah Saudi Arabia', 'Dammam Saudi Arabia'],
-    'qatar': ['Doha Qatar'], 'kuwait': ['Kuwait City Kuwait'], 'oman': ['Muscat Oman'], 'bahrain': ['Manama Bahrain'],
-    'canada': ['Toronto Canada', 'Vancouver Canada', 'Montreal Canada', 'Calgary Canada'],
-    'australia': ['Sydney Australia', 'Melbourne Australia', 'Brisbane Australia', 'Perth Australia'],
-    'new zealand': ['Auckland New Zealand', 'Wellington New Zealand'], 'india': ['Mumbai India', 'Delhi India', 'Bangalore India', 'Hyderabad India'],
-    'germany': ['Berlin Germany', 'Munich Germany', 'Frankfurt Germany'], 'france': ['Paris France', 'Lyon France', 'Marseille France'],
-    'spain': ['Madrid Spain', 'Barcelona Spain'], 'italy': ['Milan Italy', 'Rome Italy'], 'netherlands': ['Amsterdam Netherlands', 'Rotterdam Netherlands'],
-    'turkey': ['Istanbul Turkey', 'Ankara Turkey'], 'malaysia': ['Kuala Lumpur Malaysia'], 'singapore': ['Singapore'],
-    'indonesia': ['Jakarta Indonesia'], 'philippines': ['Manila Philippines'], 'japan': ['Tokyo Japan', 'Osaka Japan'],
-    'south korea': ['Seoul South Korea'], 'south africa': ['Johannesburg South Africa', 'Cape Town South Africa'],
-    'nigeria': ['Lagos Nigeria', 'Abuja Nigeria'], 'egypt': ['Cairo Egypt'], 'brazil': ['Sao Paulo Brazil', 'Rio de Janeiro Brazil'], 'mexico': ['Mexico City Mexico']
+    'pakistan': ['Islamabad Pakistan', 'Lahore Pakistan', 'Karachi Pakistan', 'Rawalpindi Pakistan'], 'uae': ['Dubai UAE', 'Abu Dhabi UAE', 'Sharjah UAE'],
+    'saudi arabia': ['Riyadh Saudi Arabia', 'Jeddah Saudi Arabia', 'Dammam Saudi Arabia'], 'qatar': ['Doha Qatar'], 'kuwait': ['Kuwait City Kuwait'],
+    'oman': ['Muscat Oman'], 'bahrain': ['Manama Bahrain'], 'canada': ['Toronto Canada', 'Vancouver Canada', 'Montreal Canada', 'Calgary Canada'],
+    'australia': ['Sydney Australia', 'Melbourne Australia', 'Brisbane Australia', 'Perth Australia'], 'india': ['Mumbai India', 'Delhi India', 'Bangalore India'],
+    'germany': ['Berlin Germany', 'Munich Germany'], 'france': ['Paris France', 'Lyon France'], 'spain': ['Madrid Spain', 'Barcelona Spain'],
+    'italy': ['Milan Italy', 'Rome Italy'], 'turkey': ['Istanbul Turkey', 'Ankara Turkey'], 'singapore': ['Singapore'], 'japan': ['Tokyo Japan'],
+    'south africa': ['Johannesburg South Africa', 'Cape Town South Africa'], 'brazil': ['Sao Paulo Brazil'], 'mexico': ['Mexico City Mexico']
 }
-
 BLOCKED = ('yelp.', 'yellowpages.', 'facebook.', 'instagram.', 'linkedin.', 'twitter.', 'x.com', 'google.', 'bing.', 'microsoft.', 'mapquest.', 'bbb.org', 'care.com', 'caring.com', 'indeed.', 'reddit.', 'wikipedia.', 'angi.', 'healthgrades.', 'zocdoc.', 'homes.com', 'zillow.', 'realtor.', 'amazon.', 'zoominfo.', 'apollo.io', 'dnb.com', 'aeroleads.', 'lusha.', 'rocketreach.', 'hunter.io', 'snov.io', 'uplead.', 'homecarelists.', 'clutch.co', 'goodfirms.co', 'bark.com', 'thumbtack.')
 EMAIL_RE = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}')
 PHONE_RE = re.compile(r'(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}|\+\d{1,3}[-.\s]?\d{2,4}[-.\s]?\d{3,4}[-.\s]?\d{3,4}')
@@ -46,35 +39,33 @@ def extract_contacts(text, emails, phones):
         if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry', 'example.com', 'wixpress', 'domain.com', 'noreply', 'no-reply', 'doe@']):
             if not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])): emails.add(e)
     for ph in PHONE_RE.findall(text):
-        clean_p = ph.strip(); digits = re.sub(r'\D', '', clean_p)
-        if '.' not in clean_p and not re.match(r'^20\d{2}-\d{2}-\d{2}', clean_p) and len(set(digits)) > 3 and not any(f in digits for f in ['1234567', '0000000', '9999999', '55501']): phones.add(clean_p)
+        p = ph.strip(); d = re.sub(r'\D', '', p)
+        if '.' not in p and not re.match(r'^20\d{2}-\d{2}-\d{2}', p) and len(set(d)) > 3 and not any(f in d for f in ['1234567', '0000000', '9999999', '55501']): phones.add(p)
 
 def expand_queries(raw_q):
-    clean_q = re.sub(r'^[•\-\*\s]+', '', raw_q).strip(); low_q = clean_q.lower()
+    cq = re.sub(r'^[•\-\*\s]+', '', raw_q).strip(); lq = cq.lower()
     for reg, cities in sorted(REGIONS.items(), key=lambda x: -len(x[0])):
-        if re.search(rf'\b{re.escape(reg)}\b', low_q):
-            niche = re.sub(rf'\b(in|across|near)?\s*{re.escape(reg)}\b', '', low_q).strip()
+        if re.search(rf'\b{re.escape(reg)}\b', lq):
+            niche = re.sub(rf'\b(in|across|near)?\s*{re.escape(reg)}\b', '', lq).strip()
             return [f"{niche} {c}" for c in cities], f"Expanded '{reg.title()}' across {len(cities)} major hubs!"
-    return [clean_q], None
+    return [cq], None
 
 if st.button("🔎 Search Universal Data", type="primary", use_container_width=True):
     if not query_input.strip(): st.warning("Type what you are looking for in the search bar above!")
     else:
         status, found = st.empty(), {}
         sub_qs, note = expand_queries(query_input)
-        per_q = max(15, (scan_limit // len(sub_qs)) + 10)
         for idx, sq in enumerate(sub_qs):
             status.info(f"🌐 {note or 'Scanning global web'} ({idx+1}/{len(sub_qs)}): **{sq}**...")
             try:
                 with DDGS() as ddgs:
-                    for r in ddgs.text(f"{sq} contact", max_results=per_q):
+                    for r in ddgs.text(f"{sq} contact", max_results=max(15, (scan_limit // len(sub_qs)) + 10)):
                         href, title = r.get('href', ''), r.get('title', '').split('|')[0].split('-')[0].strip()
                         dom = urlparse(href).netloc.lower().replace('www.', '')
                         if href.startswith('http') and dom and not any(b in dom for b in BLOCKED) and dom not in found:
                             found[dom] = {'name': title, 'url': f"{urlparse(href).scheme}://{urlparse(href).netloc}", 'snip': r.get('body', '')}
             except Exception: pass
             if len(found) >= scan_limit: break
-
         items = list(found.values())[:scan_limit]
         if not items: status.empty(); st.error("Search engine rate-limited—wait 10 seconds and click Search again!")
         else:
@@ -88,9 +79,7 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                     res = requests.get(url, headers=hdrs, timeout=5)
                     if res.status_code == 200:
                         soup = BeautifulSoup(res.text, 'html.parser')
-                        if soup.title and soup.title.string:
-                            t = soup.title.string.split('|')[0].split('-')[0].strip()
-                            if 2 < len(t) < 55 and not any(x in t.lower() for x in ['access denied', '403', '404', 'blocked']): name = t
+                        if soup.title and soup.title.string and 2 < len(soup.title.string.split('|')[0].strip()) < 55: name = soup.title.string.split('|')[0].split('-')[0].strip()
                         for a in soup.find_all('a', href=True):
                             h = a['href'].strip()
                             if h.lower().startswith('mailto:'): extract_contacts(h.split(':', 1)[1].split('?')[0], emails, phones)
@@ -118,3 +107,11 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                             if ph and li_dom in ph[0].get('href', ''): owner = f"{ph[0]['title'].split('-')[0].strip()} ({ph[0]['href']})"
                     except Exception: pass
                 return {'Business Name': name, 'Owner / Founder / CEO': owner, 'Phone Number': list(phones)[0] if phones else 'N/A', 'Email Address': ', '.join(list(emails)[:3]) if emails else 'N/A', 'Website': url, 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / About Page': team}
+            with ThreadPoolExecutor(max_workers=12) as ex: results = list(ex.map(enrich, items))
+            status.empty(); df = pd.DataFrame(results)
+            if only_verified and not df.empty: df = df[(df['Email Address'] != 'N/A') | (df['Phone Number'] != 'N/A') | df['LinkedIn'].notna() | df['Instagram'].notna() | df['Facebook'].notna()]
+            st.session_state['leads_df'] = df
+
+if 'leads_df' in st.session_state and not st.session_state['leads_df'].empty:
+    df = st.session_state['leads_df']; st.success(f"✅ Found {len(df)} verified businesses!")
+    lcols = {c: st.column_config.LinkColumn(c) for c in ['Website', 'LinkedIn', 'Instagram', 'Facebook', 'Threads', 'Team / About Page']}
