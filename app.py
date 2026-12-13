@@ -46,11 +46,9 @@ def extract_contacts(text, emails, phones):
     for em in EMAIL_RE.findall(text):
         e = em.lower().strip()
         if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry', 'example.com', 'wixpress', 'domain.com', 'noreply', 'no-reply', 'doe@']):
-            if not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])):
-                emails.add(e)
+            if not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])): emails.add(e)
     for ph in PHONE_RE.findall(text):
-        if '.' not in ph and not re.match(r'^20\d{2}-\d{2}-\d{2}', ph.strip()):
-            phones.add(ph.strip())
+        if '.' not in ph and not re.match(r'^20\d{2}-\d{2}-\d{2}', ph.strip()): phones.add(ph.strip())
 
 def expand_queries(raw_q):
     clean_q = re.sub(r'^[•\-\*\s]+', '', raw_q).strip()
@@ -81,18 +79,15 @@ def universal_discover(raw_query, limit):
     return list(found.values())
 
 if st.button("🔎 Search Universal Data", type="primary", use_container_width=True):
-    if not query_input.strip():
-        st.warning("Type what you are looking for in the search bar above!")
+    if not query_input.strip(): st.warning("Type what you are looking for in the search bar above!")
     else:
         status = st.empty()
         status.info(f"🌐 Scanning global web for **{query_input.strip()}**...")
         items = universal_discover(query_input, scan_limit)[:scan_limit]
-        if not items:
-            st.error("Search engine rate-limited this request—wait 10 seconds and click Search again!")
+        if not items: st.error("Search engine rate-limited this request—wait 10 seconds and click Search again!")
         else:
             status.info(f"🕵️ Deep-crawling {len(items)} websites for Phones, Emails, Socials & Owner/CEO...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
-
             def enrich(b):
                 name, url = b['name'], b['url']
                 emails, phones = set(), set()
@@ -128,28 +123,22 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                                     if m: owner = m.group(0).strip()
                             except Exception: pass
                 except Exception: pass
-
                 if hunt_owners and owner == 'N/A':
                     try:
                         li_dom = "".join(["linkedin", ".com/in"])
                         with DDGS() as ddgs:
                             ph = list(ddgs.text(f'"{name}" (Founder OR CEO OR Owner) site:{li_dom}', max_results=1))
-                            if ph and li_dom in ph[0].get('href', ''):
-                                owner = f"{ph[0]['title'].split('-')[0].strip()} ({ph[0]['href']})"
+                            if ph and li_dom in ph[0].get('href', ''): owner = f"{ph[0]['title'].split('-')[0].strip()} ({ph[0]['href']})"
                     except Exception: pass
-
                 return {'Business Name': name, 'Owner / Founder / CEO': owner, 'Phone Number': list(phones)[0] if phones else 'N/A', 'Email Address': ', '.join(list(emails)[:3]) if emails else 'N/A', 'Website': url, 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / About Page': team}
-
-            with ThreadPoolExecutor(max_workers=10) as ex:
-                results = list(ex.map(enrich, items))
+            with ThreadPoolExecutor(max_workers=10) as ex: results = list(ex.map(enrich, items))
             status.empty()
             df = pd.DataFrame(results)
-            if only_verified and not df.empty:
-                df = df[(df['Email Address'] != 'N/A') | (df['Phone Number'] != 'N/A') | (df['LinkedIn'] != 'N/A') | (df['Instagram'] != 'N/A') | (df['Facebook'] != 'N/A')]
+            if only_verified and not df.empty: df = df[(df['Email Address'] != 'N/A') | (df['Phone Number'] != 'N/A') | (df['LinkedIn'] != 'N/A') | (df['Instagram'] != 'N/A') | (df['Facebook'] != 'N/A')]
             st.session_state['leads_df'] = df
 
 if 'leads_df' in st.session_state and not st.session_state['leads_df'].empty:
     df = st.session_state['leads_df']
     st.success(f"✅ Found {len(df)} verified businesses!")
     tab1, tab2, tab3 = st.tabs(["📋 Core Contacts & Decision-Makers", "🌐 Social Profiles & Team Pages", "🔍 Click-to-Inspect Business Card"])
-    with tab1:
+    with tab1: st.dataframe(df[['Business Name', 'Owner / Founder / CEO', 'Phone Number', 'Email Address', 'Website']], use_container_width=True)
