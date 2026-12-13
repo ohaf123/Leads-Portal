@@ -142,14 +142,15 @@ def discover_osm_leads(niche: str, hubs: list):
 
                 if not website.startswith("http"):
                     website = "https://" + website
-                domain = urlparse(website).netloc.lower().replace("www.", "")
+                parsed_w = urlparse(website)
+                domain = parsed_w.netloc.lower().replace("www.", "")
                 if not domain or any(b in domain for b in BLOCKED_DOMAINS):
                     continue
 
                 if domain not in osm_leads:
                     osm_leads[domain] = {
                         "Business Name": name,
-                        "Website": f"{urlparse(website).scheme}://{urlparse(website).netloc}",
+                        "Website": f"{parsed_w.scheme}://{parsed_w.netloc}",
                         "Domain": domain,
                         "Hub": hub,
                         "OSM Phone": tags.get("phone") or tags.get("contact:phone") or "",
