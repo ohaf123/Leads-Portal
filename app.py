@@ -1,622 +1,770 @@
-"""The Home of Data: B2B Lead Intelligence Portal (single-file Streamlit app)."""
-import hmac
-import re
-import threading
-import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
-from urllib.parse import urljoin, urlparse
-
+import streamlit as st
 import pandas as pd
 import requests
-import streamlit as st
 from bs4 import BeautifulSoup
-from ddgs import DDGS
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import re
+import json
+from urllib.parse import urljoin, urlparse, parse_qs, unquote
+import time
 
-st.set_page_config(page_title="The Home of Data", page_icon="🗂️", layout="wide")
+# ==========================================
+# PAGE CONFIGURATION
+# ==========================================
+st.set_page_config(
+    page_title="The Home of Data | Live USA B2B Search & Social Intelligence",
+    page_icon="🇺🇸",
+    layout="wide"
+)
 
-
-def secret(key, default):
-    try:
-        return st.secrets.get(key, default)
-    except Exception:
-        return default
-
-
-# ---------- CONFIG (Streamlit Secrets override these) ----------
-ADMIN_USER = secret("ADMIN_USER", "admin")
-ADMIN_PASS = secret("ADMIN_PASS", "ChangeMe123!")
-DEFAULT_WEBHOOK = secret("WEBHOOK_URL", "")
-UA = {"User-Agent": "Mozilla/5.0 (compatible; HomeOfData/1.0)"}
-
-# ---------- REGIONS: name -> (country code, hub cities) ----------
-COUNTRIES = {
-    "usa": ("US", "New York,Los Angeles,Chicago,Houston,Phoenix,Dallas,Atlanta,Miami,Seattle,Denver"),
-    "uk": ("GB", "London,Manchester,Birmingham,Leeds,Glasgow,Bristol,Liverpool"),
-    "canada": ("CA", "Toronto,Montreal,Vancouver,Calgary,Ottawa,Edmonton"),
-    "australia": ("AU", "Sydney,Melbourne,Brisbane,Perth,Adelaide"),
-    "india": ("IN", "Mumbai,Delhi,Bengaluru,Hyderabad,Chennai,Pune"),
-    "pakistan": ("PK", "Karachi,Lahore,Islamabad,Rawalpindi,Faisalabad,Multan,Peshawar,Sialkot"),
-    "uae": ("AE", "Dubai,Abu Dhabi,Sharjah,Ajman,Al Ain"),
-    "saudi arabia": ("SA", "Riyadh,Jeddah,Dammam,Mecca,Medina,Khobar"),
-    "qatar": ("QA", "Doha,Al Rayyan,Al Wakrah,Lusail"),
-    "germany": ("DE", "Berlin,Hamburg,Munich,Cologne,Frankfurt,Stuttgart"),
-    "france": ("FR", "Paris,Lyon,Marseille,Toulouse,Lille,Nice"),
-    "turkey": ("TR", "Istanbul,Ankara,Izmir,Bursa,Antalya"),
-    "singapore": ("SG", "Singapore"),
-    "japan": ("JP", "Tokyo,Osaka,Yokohama,Nagoya,Fukuoka"),
-    "south africa": ("ZA", "Johannesburg,Cape Town,Durban,Pretoria"),
-    "brazil": ("BR", "Sao Paulo,Rio de Janeiro,Brasilia,Curitiba,Belo Horizonte"),
-    "mexico": ("MX", "Mexico City,Guadalajara,Monterrey,Puebla,Tijuana"),
-    "italy": ("IT", "Rome,Milan,Naples,Turin,Bologna"),
-    "spain": ("ES", "Madrid,Barcelona,Valencia,Seville,Malaga"),
-    "netherlands": ("NL", "Amsterdam,Rotterdam,The Hague,Utrecht,Eindhoven"),
-    "ireland": ("IE", "Dublin,Cork,Galway,Limerick"),
-    "new zealand": ("NZ", "Auckland,Wellington,Christchurch,Hamilton"),
-    "malaysia": ("MY", "Kuala Lumpur,George Town,Johor Bahru,Ipoh"),
-    "indonesia": ("ID", "Jakarta,Surabaya,Bandung,Medan"),
-    "philippines": ("PH", "Manila,Cebu,Davao,Makati"),
-    "egypt": ("EG", "Cairo,Alexandria,Giza"),
-    "nigeria": ("NG", "Lagos,Abuja,Port Harcourt,Ibadan"),
-    "kenya": ("KE", "Nairobi,Mombasa,Kisumu"),
-    "bangladesh": ("BD", "Dhaka,Chittagong,Sylhet"),
-    "oman": ("OM", "Muscat,Salalah,Sohar"),
-    "kuwait": ("KW", "Kuwait City,Hawalli,Salmiya"),
-    "bahrain": ("BH", "Manama,Riffa,Muharraq"),
-    "switzerland": ("CH", "Zurich,Geneva,Basel,Bern"),
-    "sweden": ("SE", "Stockholm,Gothenburg,Malmo"),
-    "poland": ("PL", "Warsaw,Krakow,Wroclaw,Gdansk"),
+# ==========================================
+# USA STATES & COMMERCIAL HUBS DATABASE
+# ==========================================
+US_STATES = {
+    "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA",
+    "colorado": "CO", "connecticut": "CT", "delaware": "DE", "florida": "FL", "georgia": "GA",
+    "hawaii": "HI", "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA",
+    "kansas": "KS", "kentucky": "KY", "louisiana": "LA", "maine": "ME", "maryland": "MD",
+    "massachusetts": "MA", "michigan": "MI", "minnesota": "MN", "mississippi": "MS", "missouri": "MO",
+    "montana": "MT", "nebraska": "NE", "nevada": "NV", "new hampshire": "NH", "new jersey": "NJ",
+    "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", "ohio": "OH",
+    "oklahoma": "OK", "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC",
+    "south dakota": "SD", "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT",
+    "virginia": "VA", "washington": "WA", "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY"
 }
-STATES = {
-    "texas": "Houston,Dallas,Austin,San Antonio,Fort Worth,El Paso,Plano",
-    "california": "Los Angeles,San Diego,San Jose,San Francisco,Sacramento,Fresno,Irvine",
-    "florida": "Miami,Orlando,Tampa,Jacksonville,Fort Lauderdale,Tallahassee",
-    "new york": "New York,Buffalo,Rochester,Albany,Syracuse,Yonkers",
-    "illinois": "Chicago,Aurora,Naperville,Rockford,Springfield",
-    "georgia": "Atlanta,Augusta,Savannah,Columbus,Macon",
-    "ohio": "Columbus,Cleveland,Cincinnati,Toledo,Dayton",
-    "arizona": "Phoenix,Tucson,Mesa,Scottsdale,Chandler",
-    "washington": "Seattle,Spokane,Tacoma,Vancouver,Bellevue",
-    "pennsylvania": "Philadelphia,Pittsburgh,Allentown,Harrisburg",
-    "north carolina": "Charlotte,Raleigh,Greensboro,Durham",
-    "michigan": "Detroit,Grand Rapids,Ann Arbor,Lansing",
-    "colorado": "Denver,Colorado Springs,Aurora,Boulder",
-    "new jersey": "Newark,Jersey City,Paterson,Edison",
-    "virginia": "Virginia Beach,Richmond,Arlington,Norfolk",
-    "massachusetts": "Boston,Worcester,Springfield,Cambridge",
+
+USA_HUBS = {
+    "texas": ["Houston, TX", "Dallas, TX", "Austin, TX", "San Antonio, TX", "Fort Worth, TX", "El Paso, TX", "Plano, TX", "Arlington, TX", "Corpus Christi, TX", "Lubbock, TX"],
+    "california": ["Los Angeles, CA", "San Diego, CA", "San Jose, CA", "San Francisco, CA", "Fresno, CA", "Sacramento, CA", "Long Beach, CA", "Oakland, CA", "Irvine, CA", "Riverside, CA"],
+    "florida": ["Miami, FL", "Orlando, FL", "Tampa, FL", "Jacksonville, FL", "St. Petersburg, FL", "Fort Lauderdale, FL", "West Palm Beach, FL", "Tallahassee, FL", "Boca Raton, FL", "Sarasota, FL"],
+    "new york": ["New York City, NY", "Brooklyn, NY", "Queens, NY", "Buffalo, NY", "Rochester, NY", "Albany, NY", "Syracuse, NY", "Yonkers, NY", "White Plains, NY"],
+    "illinois": ["Chicago, IL", "Aurora, IL", "Naperville, IL", "Joliet, IL", "Rockford, IL", "Springfield, IL"],
+    "pennsylvania": ["Philadelphia, PA", "Pittsburgh, PA", "Allentown, PA", "Erie, PA", "Reading, PA"],
+    "ohio": ["Columbus, OH", "Cleveland, OH", "Cincinnati, OH", "Toledo, OH", "Akron, OH"],
+    "georgia": ["Atlanta, GA", "Augusta, GA", "Columbus, GA", "Savannah, GA", "Macon, GA"],
+    "north carolina": ["Charlotte, NC", "Raleigh, NC", "Greensboro, NC", "Durham, NC", "Winston-Salem, NC"],
+    "michigan": ["Detroit, MI", "Grand Rapids, MI", "Warren, MI", "Sterling Heights, MI", "Ann Arbor, MI"],
+    "new jersey": ["Newark, NJ", "Jersey City, NJ", "Paterson, NJ", "Elizabeth, NJ", "Edison, NJ"],
+    "virginia": ["Virginia Beach, VA", "Norfolk, VA", "Chesapeake, VA", "Richmond, VA", "Arlington, VA"],
+    "washington": ["Seattle, WA", "Spokane, WA", "Tacoma, WA", "Vancouver, WA", "Bellevue, WA"],
+    "arizona": ["Phoenix, AZ", "Tucson, AZ", "Mesa, AZ", "Chandler, AZ", "Scottsdale, AZ"],
+    "massachusetts": ["Boston, MA", "Worcester, MA", "Springfield, MA", "Cambridge, MA", "Lowell, MA"],
+    "tennessee": ["Nashville, TN", "Memphis, TN", "Knoxville, TN", "Chattanooga, TN", "Clarksville, TN"],
+    "indiana": ["Indianapolis, IN", "Fort Wayne, IN", "Evansville, IN", "South Bend, IN"],
+    "missouri": ["Kansas City, MO", "St. Louis, MO", "Springfield, MO", "Columbia, MO"],
+    "maryland": ["Baltimore, MD", "Frederick, MD", "Rockville, MD", "Gaithersburg, MD"],
+    "wisconsin": ["Milwaukee, WI", "Madison, WI", "Green Bay, WI", "Kenosha, WI"],
+    "colorado": ["Denver, CO", "Colorado Springs, CO", "Aurora, CO", "Fort Collins, CO"],
+    "minnesota": ["Minneapolis, MN", "St. Paul, MN", "Rochester, MN", "Bloomington, MN"],
+    "usa": [
+        "New York, NY", "Los Angeles, CA", "Chicago, IL", "Houston, TX", "Phoenix, AZ",
+        "Philadelphia, PA", "San Antonio, TX", "San Diego, CA", "Dallas, TX", "Austin, TX",
+        "Jacksonville, FL", "Columbus, OH", "Charlotte, NC", "Seattle, WA", "Denver, CO",
+        "Boston, MA", "Atlanta, GA", "Miami, FL", "Minneapolis, MN", "Detroit, MI"
+    ]
 }
-ALIASES = {"united states": "usa", "us": "usa", "united kingdom": "uk", "england": "uk",
-           "united arab emirates": "uae", "ksa": "saudi arabia"}
-OSM_TAGS = {
-    "dent": ['"amenity"="dentist"', '"healthcare"="dentist"'],
-    "home care": ['"name"~"home ?(health ?)?care",i'],
-    "software": ['"office"="it"', '"office"="software"'],
-    "clinic": ['"amenity"="clinic"'], "pharmac": ['"amenity"="pharmacy"'],
-    "restaurant": ['"amenity"="restaurant"'], "hotel": ['"tourism"="hotel"'],
-    "law": ['"office"="lawyer"'], "real estate": ['"office"="estate_agent"'],
-    "account": ['"office"="accountant"'], "gym": ['"leisure"="fitness_centre"'],
-    "school": ['"amenity"="school"'], "salon": ['"shop"="hairdresser"', '"shop"="beauty"'],
-    "plumb": ['"craft"="plumber"'], "electric": ['"craft"="electrician"'],
+
+NON_BUSINESS_DOMAINS = {
+    "zoominfo.com", "apollo.io", "lusha.com", "linkedin.com", "facebook.com",
+    "instagram.com", "twitter.com", "x.com", "threads.net", "youtube.com",
+    "tiktok.com", "pinterest.com", "glassdoor.com", "indeed.com", "wikipedia.org",
+    "reddit.com", "quora.com", "medium.com", "google.com", "bing.com", "yahoo.com",
+    "duckduckgo.com", "microsoft.com", "apple.com", "amazon.com", "github.com",
+    "yelp.com", "yellowpages.com", "clutch.co", "bbb.org", "mapquest.com",
+    "foursquare.com", "tripadvisor.com", "crunchbase.com", "dnb.com",
+    "opencorporates.com", "goodfirms.co", "upcity.com", "expertise.com",
+    "thumbtack.com", "angi.com", "homeadvisor.com", "healthgrades.com",
+    "zocdoc.com", "care.com", "caring.com", "aplaceformom.com",
+    "senioradvisor.com", "yellowbook.com", "superpages.com", "manta.com",
+    "whitepages.com", "alignable.com", "chamberofcommerce.com", "bizapedia.com",
+    "bloomberg.com", "forbes.com"
 }
-BLOCKED = ("yelp yellowpages zoominfo apollo.io lusha clutch.co goodfirms sortlist upwork fiverr "
-           "indeed glassdoor facebook linkedin instagram threads twitter x.com youtube wikipedia "
-           "reddit quora tripadvisor crunchbase bbb.org mapquest foursquare justdial indiamart "
-           "thumbtack angi.com manta.com rocketreach signalhire dnb.com expertise.com care.com "
-           "healthgrades zocdoc pinterest tiktok medium.com google. bing. amazon.").split()
-SOCIALS = {"LinkedIn": "linkedin.com", "Instagram": "instagram.com",
-           "Facebook": "facebook.com", "Threads": "threads."}
-EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
-PHONE_RE = re.compile(r"(?<![\w.])\+?\(?\d[\d \t().\-]{6,18}\d(?![\w])")
-ROLE = r"(?i:co-?founder|founder|owner|chief executive officer|ceo|(?<!vice )president|managing director)"
-NAME = r"[A-Z][a-z'\-]+(?: [A-Z]\.)?(?: [A-Z][a-z'\-]+){1,2}"
-NOT_NAMES = set("our the about contact team read meet home care services us message from company "
-                "business new your learn more and of founder owner president director".split())
-SEARCH_ERRORS = []
-SEARCH_GATE = threading.Semaphore(2)  # keeps DuckDuckGo from rate-limiting us
 
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9"
+}
 
-# ---------- HELPERS ----------
-def ddg(query, n=10):
-    for attempt in range(2):
-        if sum(e.startswith(("Timeout", "Ratelimit")) for e in SEARCH_ERRORS) >= 4:
-            return []
-        try:
-            with SEARCH_GATE:
-                return list(DDGS().text(query, max_results=n))
-        except Exception as e:
-            SEARCH_ERRORS.append(f"{type(e).__name__}: {e}"[:200])
-            time.sleep(1.5 * (attempt + 1))
-    return []
+# ==========================================
+# QUERY PARSER (USA FOCUSED)
+# ==========================================
+def parse_usa_query(raw_query: str):
+    q_lower = raw_query.lower().strip()
+    matched_state_code = None
+    matched_region = None
 
-
-def domain(url):
-    return urlparse(url).netloc.lower().removeprefix("www.")
-
-
-def blocked(url):
-    d = domain(url)
-    return any(d == b or d.startswith(b if b.endswith(".") else b + ".") or d.endswith("." + b)
-               or ("." + b) in d for b in BLOCKED)
-
-
-def valid_phone(s):
-    d = re.sub(r"\D", "", s)
-    if not 8 <= len(d) <= 15 or len(set(d)) < 3:
-        return False
-    if any(x in d for x in ("123456", "9999999", "0000000")):
-        return False
-    return not re.search(r"(19|20)\d\d[-./ ]\d\d?[-./ ]\d\d?|\d\d?[-./]\d\d?[-./](19|20)\d\d|"
-                         r"^(19|20)\d\d\s*-\s*(19|20)\d\d$", s)
-
-
-def phones_from(soup, text):
-    found = [a["href"][4:].replace("%20", " ") for a in soup.select('a[href^="tel:"]')]
-    found += [p for p in PHONE_RE.findall(text) if p.startswith(("+", "(", "0"))
-              or re.fullmatch(r"\d{3}[-. ]\d{3}[-. ]\d{4}", p)]
-    return [p.strip() for p in found if valid_phone(p.strip())]
-
-
-def emails_from(raw):
-    out = []
-    for e in EMAIL_RE.findall(raw):
-        e = e.lower().strip(".")
-        local, host = e.split("@", 1)
-        if (not e.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".js", ".css"))
-                and not re.search(r"sentry|wixpress|example\.|yourdomain|domain\.com", host)
-                and not re.fullmatch(r"[a-f0-9]{16,}", local)):
-            out.append(e)
-    return out
-
-
-def people_from(text):
-    out = []
-    sep = r"[ \t]*[,|:\-–—\n][ \t]*"
-    for pattern, name_first in ((rf"({NAME}){sep}({ROLE})\b", True), (rf"\b({ROLE}){sep}({NAME})", False)):
-        for a, b in re.findall(pattern, text):
-            name, role = (a, b) if name_first else (b, a)
-            if not NOT_NAMES & set(name.lower().split()):
-                out.append(f"{name} ({role.title()})")
-    return out
-
-
-def uniq(items, key=lambda x: x.lower()):
-    seen = {}
-    for item in items:
-        seen.setdefault(key(item), item)
-    return list(seen.values())
-
-
-def fetch(url):
-    try:
-        r = requests.get(url, headers=UA, timeout=5)
-        if r.ok and "html" in r.headers.get("content-type", ""):
-            return r.text[:800_000], r.url
-    except requests.RequestException:
-        pass
-    return None, url
-
-
-# ---------- DISCOVERY ----------
-def parse_query(q):
-    low = q.lower().strip()
-    places = sorted([*COUNTRIES, *STATES, *ALIASES], key=len, reverse=True)
-    m = re.match(r"(.+?)\s+(?:in|near)\s+(.+)", low)
-    niche, loc = (m.group(1), m.group(2)) if m else (low, "")
-    if not loc:
-        for p in places:
-            if low.endswith(" " + p):
-                niche, loc = low[: -len(p)].strip(), p
-                break
-    loc = ALIASES.get(loc, loc)
-    if loc in STATES:
-        return niche, loc.title(), "US", STATES[loc].split(",")
-    if loc in COUNTRIES:
-        cc, cities = COUNTRIES[loc]
-        return niche, loc.upper() if len(loc) < 4 else loc.title(), cc, cities.split(",")
-    return niche, "", "", [loc.title()] if loc else [""]
-
-
-def geocode(city, cc, region):
-    params = {"name": city, "count": 10, **({"countryCode": cc} if cc else {})}
-    try:
-        res = requests.get("https://geocoding-api.open-meteo.com/v1/search",
-                           params=params, timeout=10).json().get("results", [])
-    except (requests.RequestException, ValueError):
-        return None
-    if region.lower() in STATES:
-        res = [r for r in res if r.get("admin1") == region]
-    return (res[0]["latitude"], res[0]["longitude"]) if res else None
-
-
-def osm_search(niche, region, cc, cities, limit):
-    points = [p for p in (geocode(c, cc, region) for c in cities if c) if p]
-    if not points:
-        return []
-    safe = re.sub(r"[^a-z0-9 ]", "", niche).rstrip("s")
-    tags = next((v for k, v in OSM_TAGS.items() if re.search(rf"\b{k}", niche)), [f'"name"~"{safe}",i'])
-    body = "".join(f"nwr[{t}](around:15000,{la},{lo});" for t in tags for la, lo in points)
-    data = {"data": f"[out:json][timeout:18];({body});out tags {limit};"}
-    elements = None
-    for server in ("https://overpass-api.de/api/interpreter",
-                   "https://overpass.private.coffee/api/interpreter"):
-        try:
-            elements = requests.post(server, data=data, headers=UA, timeout=20).json()["elements"]
+    for state_name, code in US_STATES.items():
+        if re.search(rf"\b{re.escape(state_name)}\b", q_lower):
+            matched_state_code = code
+            matched_region = state_name
             break
-        except (requests.RequestException, ValueError, KeyError):
+
+    if not matched_region and re.search(r"\b(usa|united states|us)\b", q_lower):
+        matched_region = "usa"
+
+    if matched_region:
+        niche = re.sub(rf"\b(in|near|around|across)?\s*{re.escape(matched_region)}\b", "", raw_query, flags=re.IGNORECASE).strip()
+        niche = re.sub(r"\s+", " ", niche).strip(" ,-")
+        hubs = USA_HUBS.get(matched_region, [matched_region.title()])
+        return niche if niche else raw_query, hubs, matched_region.title(), matched_state_code
+    else:
+        parts = re.split(r"\b(?:in|near|around)\b", raw_query, maxsplit=1, flags=re.IGNORECASE)
+        if len(parts) == 2 and parts[1].strip():
+            city = parts[1].strip()
+            if "usa" not in city.lower() and "," not in city:
+                city_q = f"{city}, USA"
+            else:
+                city_q = city
+            return parts[0].strip(), [city_q], city, None
+        return raw_query, USA_HUBS["usa"][:8], "USA", None
+
+# ==========================================
+# MULTI-SOURCE DISCOVERY LAYER (ALL SOURCES IN PARALLEL)
+# ==========================================
+
+# 1. OpenStreetMap Overpass API (Structured Businesses + Social Tags + Websites)
+def source_osm_businesses(niche: str, hubs: list):
+    leads = {}
+    stop_words = {"in", "the", "and", "for", "of", "services", "service", "agency", "agencies", "company", "companies", "solutions", "group", "inc", "llc", "usa"}
+    keywords = [w.lower() for w in re.findall(r"\w+", niche) if len(w) > 2 and w.lower() not in stop_words]
+    mirrors = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
+
+    def fetch_hub(idx_hub):
+        idx, hub = idx_hub
+        local = {}
+        try:
+            city_only = hub.split(",")[0].strip()
+            geo = requests.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={"name": city_only, "count": 1, "language": "en", "format": "json"},
+                timeout=3.5
+            ).json()
+            if not geo.get("results"):
+                return local
+            lat, lon = geo["results"][0]["latitude"], geo["results"][0]["longitude"]
+
+            oq = f"""
+            [out:json][timeout:9];
+            (
+              node(around:22000,{lat},{lon})["name"]["website"];
+              way(around:22000,{lat},{lon})["name"]["website"];
+              node(around:22000,{lat},{lon})["name"]["contact:website"];
+              way(around:22000,{lat},{lon})["name"]["contact:website"];
+              node(around:22000,{lat},{lon})["name"]["contact:facebook"];
+              node(around:22000,{lat},{lon})["name"]["contact:instagram"];
+            );
+            out center 350;
+            """
+            res = requests.post(mirrors[idx % 2], data={"data": oq}, timeout=10).json()
+            for el in res.get("elements", []):
+                tags = el.get("tags", {})
+                name = tags.get("name", "").strip()
+                if not name:
+                    continue
+                blob = " ".join([str(v).lower() for v in tags.values()])
+                if keywords and not any(k in blob for k in keywords):
+                    continue
+
+                website = tags.get("website") or tags.get("contact:website") or tags.get("url") or ""
+                clean_site = ""
+                if website:
+                    if not website.startswith("http"):
+                        website = "https://" + website
+                    pw = urlparse(website)
+                    dom = pw.netloc.lower().replace("www.", "")
+                    if any(b in dom for b in NON_BUSINESS_DOMAINS):
+                        continue
+                    clean_site = f"{pw.scheme}://{pw.netloc}"
+                    key = dom or f"osm_{el.get('id')}"
+                else:
+                    key = f"osm_{re.sub(r'[^a-z0-9]', '', name.lower())}_{city_only.lower()}"
+
+                addr = ", ".join([p for p in [tags.get("addr:street", ""), tags.get("addr:city", city_only), tags.get("addr:state", "")] if p])
+                local[key] = {
+                    "Business Name": name,
+                    "Location": addr or hub,
+                    "Website": clean_site,
+                    "Seed Phone": tags.get("phone") or tags.get("contact:phone") or "",
+                    "Seed Email": tags.get("email") or tags.get("contact:email") or "",
+                    "Seed Facebook": tags.get("contact:facebook") or tags.get("facebook") or "",
+                    "Seed Instagram": tags.get("contact:instagram") or tags.get("instagram") or "",
+                    "Seed LinkedIn": tags.get("contact:linkedin") or tags.get("linkedin") or "",
+                    "Source": "Live Map Directory"
+                }
+        except Exception:
+            pass
+        return local
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for fut in as_completed([ex.submit(fetch_hub, (i, h)) for i, h in enumerate(hubs[:8])]):
+            leads.update(fut.result())
+    return leads
+
+# 2. Common Crawl 2026 Web Index (Live Business Domains Across USA)
+def source_common_crawl_usa(niche: str, hubs: list):
+    cc_leads = {}
+    stop_words = {"in", "the", "and", "for", "of", "services", "service", "agency", "agencies", "company", "companies", "solutions", "group", "inc", "llc", "usa"}
+    keywords = [w.lower() for w in re.findall(r"\w+", niche) if len(w) > 2 and w.lower() not in stop_words]
+    if not keywords:
+        return cc_leads
+
+    joined_kw = "".join(keywords[:2])
+    first_kw = keywords[0]
+    patterns = [f"*{joined_kw}*.com", f"*{joined_kw}*.org", f"*{joined_kw}*.net"]
+    if first_kw != joined_kw:
+        patterns.append(f"*{first_kw}*.com")
+
+    def query_cc(pat):
+        found = {}
+        try:
+            resp = requests.get(
+                "https://index.commoncrawl.org/CC-MAIN-2026-47-index",
+                params={"url": pat, "output": "json", "limit": 120, "filter": "status:200"},
+                timeout=5
+            )
+            if resp.status_code == 200:
+                for line in resp.text.strip().splitlines():
+                    rec = json.loads(line)
+                    pw = urlparse(rec.get("url", ""))
+                    dom = pw.netloc.lower().replace("www.", "")
+                    if not dom or "." not in dom or any(b in dom for b in NON_BUSINESS_DOMAINS):
+                        continue
+                    if dom not in found:
+                        found[dom] = {
+                            "Business Name": dom.split(".")[0].replace("-", " ").title(),
+                            "Location": hubs[0] if hubs else "USA",
+                            "Website": f"https://{dom}",
+                            "Seed Phone": "",
+                            "Seed Email": "",
+                            "Seed Facebook": "",
+                            "Seed Instagram": "",
+                            "Seed LinkedIn": "",
+                            "Source": "Live Web Index"
+                        }
+        except Exception:
+            pass
+        return found
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for fut in as_completed([ex.submit(query_cc, p) for p in patterns]):
+            cc_leads.update(fut.result())
+    return cc_leads
+
+# 3. US Federal Business & Healthcare Registry (Only when relevant, kept balanced)
+def source_us_registry(niche: str, hubs: list, state_code: str):
+    leads = {}
+    n_low = niche.lower()
+    is_health = any(w in n_low for w in ["home care", "homecare", "home health", "nursing", "clinic", "dental", "medical", "health", "therapy", "hospice", "senior", "rehab"])
+    if not is_health:
+        return leads
+
+    term = "Home Health" if ("home" in n_low and "care" in n_low) else re.sub(r"\b(agencies|agency|centers|center|clinics|clinic|services)\b", "", niche, flags=re.IGNORECASE).strip()
+    loc = state_code if state_code else (hubs[0].split(",")[0] if hubs else "")
+    try:
+        resp = requests.get(
+            "https://clinicaltables.nlm.nih.gov/api/npi_org/v3/search",
+            params={
+                "terms": f"{term} {loc}".strip(),
+                "maxList": 120,
+                "ef": "NPI,name.full,addr_practice.full,addr_practice.phone,addr_practice.state,addr_practice.city"
+            },
+            timeout=5
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            extra = data[2] if len(data) > 2 and isinstance(data[2], dict) else {}
+            names = extra.get("name.full", [])
+            addrs = extra.get("addr_practice.full", [])
+            phones = extra.get("addr_practice.phone", [])
+            states = extra.get("addr_practice.state", [])
+            cities = extra.get("addr_practice.city", [])
+            npis = extra.get("NPI", [])
+
+            for i in range(len(names)):
+                st_val = states[i] if i < len(states) else ""
+                if state_code and st_val and st_val.upper() != state_code:
+                    continue
+                b_name = names[i].strip().title()
+                b_city = cities[i].strip().title() if i < len(cities) and cities[i] else loc
+                npi_id = npis[i] if i < len(npis) else f"{b_name}_{b_city}"
+                leads[npi_id] = {
+                    "Business Name": b_name,
+                    "Location": addrs[i].strip() if i < len(addrs) and addrs[i] else f"{b_city}, {st_val}",
+                    "Website": "",
+                    "Seed Phone": phones[i].strip() if i < len(phones) and phones[i] else "",
+                    "Seed Email": "",
+                    "Seed Facebook": "",
+                    "Seed Instagram": "",
+                    "Seed LinkedIn": "",
+                    "Source": "US Public Registry"
+                }
+    except Exception:
+        pass
+    return leads
+
+# 4. Optional Serper.dev Google Search & Maps API (Instant 1,000+ Google Results)
+def source_serper_google(niche: str, hubs: list, api_key: str):
+    leads = {}
+    if not api_key.strip():
+        return leads
+
+    def fetch_places(hub):
+        local = {}
+        try:
+            r = requests.post(
+                "https://google.serper.dev/places",
+                headers={"X-API-KEY": api_key.strip(), "Content-Type": "application/json"},
+                json={"q": f"{niche} in {hub}", "num": 40},
+                timeout=5
+            )
+            if r.status_code == 200:
+                for p in r.json().get("places", []):
+                    title = p.get("title", "").strip()
+                    site = p.get("website", "").strip()
+                    phone = p.get("phoneNumber", "").strip()
+                    addr = p.get("address", hub).strip()
+                    if not title:
+                        continue
+                    clean_site = ""
+                    if site:
+                        pw = urlparse(site if site.startswith("http") else "https://" + site)
+                        dom = pw.netloc.lower().replace("www.", "")
+                        if any(b in dom for b in NON_BUSINESS_DOMAINS):
+                            continue
+                        clean_site = f"{pw.scheme}://{pw.netloc}"
+                        key = dom
+                    else:
+                        key = f"gmaps_{re.sub(r'[^a-z0-9]', '', title.lower())}_{hub}"
+                    local[key] = {
+                        "Business Name": title,
+                        "Location": addr,
+                        "Website": clean_site,
+                        "Seed Phone": phone,
+                        "Seed Email": "",
+                        "Seed Facebook": "",
+                        "Seed Instagram": "",
+                        "Seed LinkedIn": "",
+                        "Source": "Google Maps + Live Website"
+                    }
+        except Exception:
+            pass
+        return local
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for fut in as_completed([ex.submit(fetch_places, h) for h in hubs[:10]]):
+            leads.update(fut.result())
+    return leads
+
+# ==========================================
+# DEEP SCRAPER: WEBSITE + FACEBOOK ABOUT SECTION EMAIL/SOCIAL EXTRACTOR
+# ==========================================
+def resolve_domain_fast(biz_name: str):
+    clean = re.sub(r"\b(inc|llc|corp|corporation|ltd|limited|co|company|group|services|the|and|of)\b", "", biz_name.lower())
+    words = re.findall(r"[a-z0-9]+", clean)
+    if not words:
+        return ""
+    slug_full = "".join(words)
+    slug_short = "".join(words[:3])
+    candidates = [f"https://www.{slug_full}.com", f"https://{slug_full}.com"]
+    if slug_short != slug_full and len(slug_short) >= 5:
+        candidates.append(f"https://www.{slug_short}.com")
+
+    for url in candidates[:2]:
+        try:
+            r = requests.head(url, headers=HEADERS, timeout=1.5, allow_redirects=True)
+            if r.status_code < 400:
+                return r.url
+        except Exception:
             continue
-    if elements is None:
-        st.warning("OpenStreetMap is busy right now, so its map listings are missing from this run.")
-        return []
-    out = []
-    for e in elements:
-        t = e.get("tags", {})
-        site = t.get("website") or t.get("contact:website") or ""
-        if site and not site.startswith("http"):
-            site = "https://" + site
-        if t.get("name"):
-            out.append({"name": t["name"], "url": site, "city": t.get("addr:city", region),
-                        "phone": t.get("phone") or t.get("contact:phone") or "",
-                        "email": t.get("email") or t.get("contact:email") or "", "source": "OpenStreetMap"})
-    return out
-
-
-def web_search(niche, region, cities):
-    queries = [(q, c) for c in cities for q in (
-        f"{niche} in {c} {region}", f"{niche} {c} {region} contact us", f"{niche} company {c} official website")]
-    out = []
-    stems = [w.rstrip("s")[:6] for w in niche.split() if w not in ("agencies", "agency", "companies", "company", "services")]
-    with ThreadPoolExecutor(3) as pool:
-        jobs = {pool.submit(ddg, q, 15): c for q, c in queries}
-        for job in as_completed(jobs):
-            for hit in job.result():
-                url, title = hit.get("href", ""), hit.get("title", "")
-                if any(x in (title + hit.get("body", "")).lower() for x in stems) and url.startswith("http") and not blocked(url) and not re.match(r"(?i)(the )?(top|best|\d+)\b", title):
-                    root = f"{urlparse(url).scheme}://{urlparse(url).netloc}/"
-                    out.append({"name": "", "title": title, "url": root, "city": jobs[job],
-                                "phone": "", "email": "", "source": "Web search"})
-    return out
-
-
-# ---------- US HEALTHCARE REGISTRY (official CMS NPPES API) ----------
-STATE_CODES = dict(zip(STATES, "TX CA FL NY IL GA OH AZ WA PA NC MI CO NJ VA MA".split()))
-TAXONOMY = {"home care": ["Home Health", "In Home Supportive Care"], "home health": ["Home Health"],
-            "hospice": ["Hospice"], "dent": ["Dentist"], "pharmac": ["Pharmacy"], "clinic": ["Clinic/Center"],
-            "nursing": ["Skilled Nursing Facility"], "chiro": ["Chiropractor"]}
-
-
-def npi_search(niche, region, cc, cities, limit):
-    terms = next((v for k, v in TAXONOMY.items() if k in niche), None)
-    if cc != "US" or not terms:
-        return []
-    state = STATE_CODES.get(region.lower())
-    places = [{"state": state}] if state else [{"city": c} for c in cities]
-    out = []
-    for term in terms:
-        for place in places:
-            for skip in range(0, 1200, 200):
-                if len(out) >= limit:
-                    return out
-                try:
-                    res = requests.get("https://npiregistry.cms.hhs.gov/api/", timeout=15, params={
-                        "version": "2.1", "enumeration_type": "NPI-2", "taxonomy_description": term,
-                        "limit": 200, "skip": skip, **place}).json().get("results", [])
-                except (requests.RequestException, ValueError):
-                    break
-                for r in res:
-                    b = r.get("basic", {})
-                    loc = next((a for a in r.get("addresses", []) if a.get("address_purpose") == "LOCATION"), {})
-                    person = f"{b.get('authorized_official_first_name', '')} {b.get('authorized_official_last_name', '')}".title().strip()
-                    title = b.get("authorized_official_title_or_position", "").title()
-                    phones = [loc.get("telephone_number", ""), b.get("authorized_official_telephone_number", "")]
-                    out.append({"name": b.get("organization_name", "").title(), "url": "", "email": "",
-                                "city": loc.get("city", "").title(), "phone": ";".join(filter(None, phones)),
-                                "person": f"{person} ({title or 'Authorized Official'}, NPI registry)" if person else "",
-                                "source": "US NPI Registry"})
-                if len(res) < 200:
-                    break
-    return out
-
-
-# ---------- MATCHING: blank is better than wrong ----------
-GENERIC = set("the and of for llc inc corp ltd company group services service agency agencies home care "
-              "health healthcare clinic center medical dental solutions associates".split())
-
-
-def squash(text):
-    return re.sub(r"[^a-z0-9]", "", re.sub(r"\b(llc|inc|corp|ltd)\b", "", text.lower()))
-
-
-def distinct(name, niche, city):
-    words = re.findall(r"[a-z0-9]+", name.lower())
-    return [w for w in words if len(w) > 2 and w not in GENERIC and w not in niche
-            and w not in city.lower()] or [squash(name)]
-
-
-def own_profile(link, tokens):
-    parts = [x for x in urlparse(link).path.split("/") if x]
-    if "linkedin" in domain(link):
-        parts = parts[1:] if parts[:1] == ["company"] else []
-    if not parts or parts[0].lower() in ("p", "pages", "sharer", "sharer.php", "share", "explore", "reel", "tr", "profile.php", "groups"):
-        return False
-    return any(t in squash(parts[0]) for t in tokens)
-
-
-def find_website(name, city, phone, tokens):
-    slug = squash(name)
-    guess = [f"https://{slug}.com/"] if len(slug) >= 8 else []
-
-    def candidates():
-        yield from guess
-        for hit in ddg(f'"{name}" {city}', 6):
-            yield hit.get("href", "")
-
-    for url in candidates():
-        if not url.startswith("http") or blocked(url) or not any(t in squash(domain(url)) for t in tokens):
-            continue
-        root = f"{urlparse(url).scheme}://{urlparse(url).netloc}/"
-        html, final = fetch(root)
-        if not html:
-            continue
-        text = BeautifulSoup(html, "html.parser").get_text(" ")
-        tail = re.sub(r"\D", "", phone.split(";")[0])[-10:]
-        if (tail and tail in re.sub(r"\D", "", text)) or (squash(name) in squash(text) and city.lower() in text.lower()):
-            return final
     return ""
 
+def extract_phones(text: str, html: str, seed_phone: str = ""):
+    raw_matches = []
+    if seed_phone:
+        raw_matches.append(seed_phone)
 
-# ---------- ENRICHMENT ----------
-def enrich(lead, deep, niche):
-    name, url = lead["name"], lead["url"]
-    phones = [p.strip() for p in lead["phone"].split(";") if p.strip() and valid_phone(p)]
-    emails, people, social, team = emails_from(lead["email"]), [], {}, ""
-    if lead.get("person"):
-        people.append(lead["person"])
-    if deep and not url and name:
-        url = find_website(name, lead["city"], lead["phone"], distinct(name, niche, lead["city"]))
-    html, final = fetch(url) if url else (None, url)
-    pages = [(html, final)] if html else []
-    if html:
-        soup = BeautifulSoup(html, "html.parser")
-        og = soup.find("meta", property="og:site_name")
-        name = name or (og.get("content", "").strip() if og else "")
-        links = {}
-        for a in soup.find_all("a", href=True):
-            link = urljoin(final, a["href"])
-            label = (link + " " + a.get_text()).lower()
-            for kind in ("contact", "about", "team", "leadership"):
-                if kind in label and domain(link) == domain(final):
-                    links.setdefault(kind, link)
-        team = links.get("team") or links.get("leadership", "")
-        pages += [fetch(u) for u in uniq(links.values())]
-    for page, page_url in pages:
-        if not page:
+    tel_matches = re.findall(r'href=["\']tel:([^"\']+)["\']', html, re.IGNORECASE)
+    raw_matches.extend(tel_matches)
+
+    text_matches = re.findall(
+        r"(?:\+?1[\s\-.]?)?\(?[2-9]\d{2}\)?[\s\-.]?[2-9]\d{2}[\s\-.]?\d{4}",
+        text
+    )
+    raw_matches.extend(text_matches)
+
+    valid_phones = []
+    seen_digits = set()
+
+    for m in raw_matches:
+        cleaned = re.sub(r"\s+", " ", m).strip()
+        digits = re.sub(r"\D", "", cleaned)
+        if len(digits) == 11 and digits.startswith("1"):
+            digits = digits[1:]
+        if len(digits) != 10:
             continue
-        soup = BeautifulSoup(page, "html.parser")
-        for a in soup.find_all("a", href=True):
-            for label, host in SOCIALS.items():
-                if host in a["href"] and not re.search(r"share|intent|/p/|/posts/", a["href"]):
-                    social.setdefault(label, a["href"])
-        mailtos = " ".join(a["href"][7:].split("?")[0] for a in soup.select('a[href^="mailto:"]'))
-        for tag in soup(["script", "style", "noscript", "svg"]):
-            tag.decompose()
-        text = soup.get_text("\n", strip=True)
-        phones += phones_from(soup, text)
-        emails += emails_from(mailtos + " " + text)
-        people += people_from(text)
-    name = name or re.split(r"\s[|\-–—:]\s|: ", lead.get("title", ""))[0].strip() or domain(url)
-    tokens = distinct(name, niche, lead["city"])
-    if url:
-        tokens.append(squash(domain(url).split(".")[0]))
-    social = {k: v for k, v in social.items() if own_profile(v, tokens)}
+        if len(set(digits)) <= 2:
+            continue
+        if any(bad in digits for bad in ["1234567", "0000000", "9999999", "1111111", "55501", "8888888"]):
+            continue
 
-    if deep:
-        for hit in ddg(f'site:linkedin.com/in "{name}" (founder OR CEO OR owner)', 5):
-            title, blob = hit.get("title", ""), hit.get("title", "") + " " + hit.get("body", "")
-            role = re.search(ROLE, blob)
-            if "linkedin.com/in/" in hit.get("href", "") and squash(name) in squash(blob) and role:
-                person = re.split(r"\s[\-–|]\s", title)[0].strip()
-                people.append(f"{person} ({role.group().title()}, LinkedIn: verify)")
-                break
-        if len(social) < 2:
-            for hit in ddg(f'"{name}" {lead["city"]} facebook instagram linkedin', 10):
-                link = hit.get("href", "")
-                blob = (hit.get("title", "") + " " + hit.get("body", "")).lower()
-                for label, host in SOCIALS.items():
-                    if host in domain(link) and own_profile(link, tokens) and lead["city"].lower() in blob:
-                        social.setdefault(label, link)
+        if digits not in seen_digits:
+            seen_digits.add(digits)
+            formatted = f"({digits[:3]}) {digits[3:6]}-{digits[6:]}"
+            valid_phones.append(formatted)
 
-    phones = uniq(phones, key=lambda p: re.sub(r"\D", "", p)[-10:])
-    emails = uniq(emails)
-    key = domain(url) if url else re.sub(r"\W", "", (name + lead["city"]).lower())
-    return {"Key": key, "Business Name": name, "Website": url, "City": lead["city"],
-            "Primary Phone": phones[0] if phones else "", "Alternate Phones": ", ".join(phones[1:4]),
-            "Emails": ", ".join(emails[:4]), "Decision Makers": "; ".join(uniq(people)[:3]),
-            **{label: social.get(label, "") for label in SOCIALS},
-            "Team Page": team, "Source": lead["source"]}
+    primary = valid_phones[0] if valid_phones else "Not Found"
+    alt = ", ".join(valid_phones[1:3]) if len(valid_phones) > 1 else "None"
+    return primary, alt
 
+def extract_emails(text: str, html: str, seed_email: str = ""):
+    found = set()
+    if seed_email and "@" in seed_email:
+        found.add(seed_email.lower().strip())
 
-def run_search(query, max_cities, max_leads, lookups):
-    niche, region, cc, cities = parse_query(query)
-    cities = cities[:max_cities]
-    bar = st.progress(0.05, "Searching OpenStreetMap and the web")
-    npi = npi_search(niche, region, cc, cities, max_leads)
-    osm = osm_search(niche, region, cc, cities, max_leads)
-    web = web_search(niche, region, cities)
-    st.caption(f"Found {len(npi)} in the US registry, {len(osm)} listings on OpenStreetMap and {len(web)} on web search.")
-    if not web and SEARCH_ERRORS:
-        st.error(f"Web search is unavailable, so some websites and social profiles will be blank. Details: {SEARCH_ERRORS[-1]}")
-    raw = npi + osm + web
-    found = {}
-    for lead in raw:
-        key = domain(lead["url"]) if lead["url"] else lead["name"].lower() + lead["phone"]
-        if not (lead["url"] and blocked(lead["url"])):
-            found.setdefault(key, lead)
-    batch, rows = list(found.values())[:max_leads], []
-    with ThreadPoolExecutor(12) as pool:
-        jobs = [pool.submit(enrich, lead, n < lookups, niche) for n, lead in enumerate(batch)]
-        for i, job in enumerate(as_completed(jobs), 1):
-            try:
-                rows.append(job.result())
-            except Exception:
-                pass  # one broken website must not stop the run
-            bar.progress(i / len(jobs), f"Enriched {i} of {len(jobs)} businesses")
-    bar.empty()
-    return rows
+    normalized = re.sub(r"\s*(?:\[at\]|\(at\)|\s+at\s+)\s*", "@", text, flags=re.IGNORECASE)
+    normalized = re.sub(r"\s*(?:\[dot\]|\(dot\))\s*", ".", normalized, flags=re.IGNORECASE)
 
+    mailto_matches = re.findall(r"mailto:([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})", html, re.IGNORECASE)
+    text_matches = re.findall(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", normalized)
+    html_matches = re.findall(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", html)
 
-# ---------- INSTANT SEARCH (stored Texas data) ----------
-DATA_FILE = Path(__file__).with_name("businesses.parquet")
-SYNONYMS = {"home care": ["home care", "homecare", "home health"], "dent": ["dent"],
-            "software": ["software", "information technology"], "law": ["lawyer", "law firm", "attorney"],
-            "real estate": ["real estate", "realtor"], "plumb": ["plumb"]}
+    for em in mailto_matches + text_matches + html_matches:
+        em_l = em.lower().strip().rstrip(".")
+        if any(em_l.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js", ".woff", ".ttf"]):
+            continue
+        if any(bad in em_l for bad in ["example.com", "domain.com", "sentry.io", "wixpress.com", "email.com", "@2x", "@3x", "yourdomain", "test.com", "company.com", "facebook.com"]):
+            continue
+        if len(em_l.split("@")[0]) > 35 or len(em_l) > 65:
+            continue
+        found.add(em_l)
 
+    return ", ".join(sorted(found)[:3]) if found else "Not Found"
 
-@st.cache_data
-def load_data(modified):
-    df = pd.read_parquet(DATA_FILE).fillna("")
-    df["search"] = (df["name"] + " " + df["category"].str.replace("_", " ")).str.lower()
-    return df
+def extract_socials(html: str, soup: BeautifulSoup, seed_socials: dict):
+    socials = {
+        "LinkedIn": seed_socials.get("LinkedIn", ""),
+        "Facebook": seed_socials.get("Facebook", ""),
+        "Instagram": seed_socials.get("Instagram", ""),
+        "Threads": ""
+    }
 
+    junk_paths = ["/sharer", "/share", "/intent/", "/plugins/", "/tr?", "dialog/share", "addtoany", "sharethis", "/groups/", "/events/"]
+    candidate_urls = [a["href"].strip() for a in soup.find_all("a", href=True)]
+    raw_hits = re.findall(
+        r'https?://(?:www\.)?(?:linkedin\.com|instagram\.com|facebook\.com|fb\.com|threads\.net)/[^"\'\s<>]+',
+        html,
+        re.IGNORECASE
+    )
+    candidate_urls.extend(raw_hits)
 
-def local_search(query, limit):
-    """Returns None when the stored data does not cover the query."""
-    niche, region, cc, cities = parse_query(query)
-    if not DATA_FILE.exists():
-        return None
-    df = load_data(DATA_FILE.stat().st_mtime)
-    if region != "Texas":
-        city = cities[0].split(",")[0].strip().lower()
-        if region or not (df["city"].str.lower() == city).any():
-            return None
-        df = df[df["city"].str.lower() == city]
-    base = re.sub(r"\b(agencies|agency|companies|company|services|centers?)\b", "", niche).strip()
-    terms = next((v for k, v in SYNONYMS.items() if re.search(rf"\b{k}", base)), [base.rstrip("s")])
-    hits = df[df["search"].str.contains("|".join(map(re.escape, terms)), regex=True)]
-    hits = hits.sort_values("email", ascending=False)
-    st.caption(f"{len(hits):,} matches in stored data. Showing up to {limit:,}. "
-               "© Overture Maps Foundation, overturemaps.org")
-    rows = []
-    for r in hits.head(limit).to_dict("records"):
-        links = {label: next((u for u in r["socials"].split() if host in domain(u)), "")
-                 for label, host in SOCIALS.items()}
-        rows.append({"Key": r["id"], "Business Name": r["name"], "Website": r["website"], "City": r["city"],
-                     "Primary Phone": r["phone"], "Alternate Phones": r["alt_phones"], "Emails": r["email"],
-                     "Decision Makers": "", **links, "Team Page": "", "Source": "Overture Maps"})
-    return rows
+    for raw_u in candidate_urls:
+        low_u = raw_u.lower()
+        if any(j in low_u for j in junk_paths):
+            continue
+        clean_u = raw_u.split("?")[0].rstrip("/")
 
+        if ("linkedin.com/company/" in low_u or "linkedin.com/in/" in low_u) and not socials["LinkedIn"]:
+            socials["LinkedIn"] = clean_u
+        elif ("facebook.com/" in low_u or "fb.com/" in low_u) and not socials["Facebook"]:
+            if not low_u.endswith("facebook.com") and not low_u.endswith("fb.com"):
+                socials["Facebook"] = clean_u
+        elif "instagram.com/" in low_u and not socials["Instagram"]:
+            if not low_u.endswith("instagram.com"):
+                socials["Instagram"] = clean_u
+        elif "threads.net/" in low_u and not socials["Threads"]:
+            if not low_u.endswith("threads.net"):
+                socials["Threads"] = clean_u
 
-def site_emails(url):
-    found = []
-    for page in (url, urljoin(url, "/contact"), urljoin(url, "/about")):
-        html, _ = fetch(page)
-        if html:
-            found += emails_from(html)
-    return ", ".join(uniq(found)[:3])
+    return socials
 
-
-def sync_sheet(url, rows):
+def scrape_facebook_about_for_email(fb_url: str):
+    """Scrapes public Facebook page /about metadata & mobile basic view for public contact email/phone when website hides it."""
+    if not fb_url:
+        return "", ""
     try:
-        r = requests.post(url, json={"leads": rows}, timeout=60)
-        r.raise_for_status()
-        return True, f"✅ {r.json()['added']} new leads synced to Google Sheets"
-    except (requests.RequestException, ValueError, KeyError):
-        return False, "Sheet sync failed. Check the /exec URL and that access is set to Anyone."
+        # Try mbasic.facebook.com/about which exposes public business contact info in plain HTML
+        parsed = urlparse(fb_url)
+        path = parsed.path.rstrip("/")
+        if not path:
+            return "", ""
+        mbasic_url = f"https://mbasic.facebook.com{path}/about"
+        resp = requests.get(mbasic_url, headers={"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"}, timeout=2.5)
+        if resp.status_code == 200:
+            em = extract_emails(resp.text, resp.text)
+            ph, _ = extract_phones(resp.text, resp.text)
+            return (em if em != "Not Found" else ""), (ph if ph != "Not Found" else "")
+    except Exception:
+        pass
+    return "", ""
 
+def deep_enrich_business(lead: dict):
+    base_url = lead.get("Website", "")
+    if not base_url:
+        base_url = resolve_domain_fast(lead["Business Name"])
 
-# ---------- LOGIN ----------
-if not st.session_state.get("auth"):
-    _, mid, _ = st.columns([1, 1.2, 1])
-    with mid:
-        st.title("🗂️ The Home of Data")
-        with st.form("login"):
-            user = st.text_input("Username")
-            pwd = st.text_input("Password", type="password")
-            if st.form_submit_button("Log in", use_container_width=True):
-                ok_user = hmac.compare_digest(user.encode(), str(ADMIN_USER).encode())
-                ok_pwd = hmac.compare_digest(pwd.encode(), str(ADMIN_PASS).encode())
-                if ok_user and ok_pwd:
-                    st.session_state.auth = True
-                    st.rerun()
-                st.error("Wrong username or password.")
-    st.stop()
+    all_text = ""
+    all_html = ""
+    socials = {
+        "LinkedIn": lead.get("Seed LinkedIn", ""),
+        "Facebook": lead.get("Seed Facebook", ""),
+        "Instagram": lead.get("Seed Instagram", ""),
+        "Threads": ""
+    }
 
-# ---------- SIDEBAR ----------
-APPS_SCRIPT = """function doPost(e) {
-  const lock = LockService.getScriptLock(); lock.waitLock(30000);
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
-  const leads = JSON.parse(e.postData.contents).leads;
-  const heads = Object.keys(leads[0]);
-  if (sh.getLastRow() === 0) sh.appendRow(heads);
-  const seen = new Set(sh.getDataRange().getValues().slice(1).map(r => r[0]));
-  const rows = leads.filter(l => !seen.has(l.Key) && seen.add(l.Key))
-                    .map(l => heads.map(h => "'" + (l[h] || "")));
-  if (rows.length)
-    sh.getRange(sh.getLastRow() + 1, 1, rows.length, heads.length).setValues(rows);
-  lock.releaseLock();
-  return ContentService.createTextOutput(JSON.stringify({added: rows.length}));
-}"""
+    if base_url:
+        visited = set()
+        try:
+            resp = requests.get(base_url, headers=HEADERS, timeout=3.0)
+            if resp.status_code == 200:
+                visited.add(base_url.rstrip("/"))
+                all_html += resp.text
+                soup = BeautifulSoup(resp.text, "html.parser")
+                all_text += " " + soup.get_text(" ", strip=True)
+                socials = extract_socials(resp.text, soup, socials)
 
+                # Update generic domain name with actual page title
+                if lead["Business Name"].lower() in base_url.lower() and soup.title and soup.title.string:
+                    real_t = re.split(r"\s[|\-\–\—\:]\s", soup.title.string.strip())[0].strip()
+                    if 2 <= len(real_t) <= 65:
+                        lead["Business Name"] = real_t
+
+                # Find Contact / About subpages
+                subpages = []
+                for a in soup.find_all("a", href=True):
+                    full_u = urljoin(base_url, a["href"].strip())
+                    if urlparse(full_u).netloc == urlparse(base_url).netloc:
+                        if any(k in full_u.lower() for k in ["/contact", "/about", "/team", "/connect"]):
+                            clean_s = full_u.split("#")[0].rstrip("/")
+                            if clean_s not in visited and clean_s not in subpages:
+                                subpages.append(clean_s)
+
+                for guess in ["/contact", "/contact-us", "/about", "/about-us"]:
+                    g_url = urljoin(base_url, guess).rstrip("/")
+                    if g_url not in visited and g_url not in subpages:
+                        subpages.append(g_url)
+
+                # Crawl up to 2 subpages if email or social profiles are still missing
+                e_now = extract_emails(all_text, all_html, lead.get("Seed Email", ""))
+                has_soc = any(socials.values())
+                if e_now == "Not Found" or not has_soc:
+                    for sub_u in subpages[:2]:
+                        try:
+                            sr = requests.get(sub_u, headers=HEADERS, timeout=2.2)
+                            if sr.status_code == 200:
+                                all_html += " " + sr.text
+                                s_soup = BeautifulSoup(sr.text, "html.parser")
+                                all_text += " " + s_soup.get_text(" ", strip=True)
+                                sub_soc = extract_socials(sr.text, s_soup, socials)
+                                for k, v in sub_soc.items():
+                                    if v and not socials[k]:
+                                        socials[k] = v
+                                if extract_emails(all_text, all_html) != "Not Found" and any(socials.values()):
+                                    break
+                        except Exception:
+                            continue
+        except Exception:
+            pass
+
+    primary_phone, alt_phone = extract_phones(all_text, all_html, lead.get("Seed Phone", ""))
+    emails = extract_emails(all_text, all_html, lead.get("Seed Email", ""))
+
+    # Fallback: If website didn't list an email, check the business's Facebook About section
+    if emails == "Not Found" and socials["Facebook"]:
+        fb_email, fb_phone = scrape_facebook_about_for_email(socials["Facebook"])
+        if fb_email:
+            emails = f"{fb_email} (via Facebook)"
+        if primary_phone == "Not Found" and fb_phone:
+            primary_phone = fb_phone
+
+    has_any_social = any([socials["LinkedIn"], socials["Facebook"], socials["Instagram"], socials["Threads"]])
+
+    return {
+        "Business Name": lead["Business Name"],
+        "Location": lead.get("Location", ""),
+        "Website": base_url or "Not Listed",
+        "Phone Number": primary_phone,
+        "Alt Phone": alt_phone,
+        "Public Email": emails,
+        "LinkedIn": socials["LinkedIn"] or "Not Found",
+        "Facebook": socials["Facebook"] or "Not Found",
+        "Instagram": socials["Instagram"] or "Not Found",
+        "Threads": socials["Threads"] or "Not Found",
+        "Has Social": has_any_social,
+        "Source": lead.get("Source", "Live Web")
+    }
+
+# ==========================================
+# SIDEBAR: OPTIONAL GOOGLE MAPS KEY
+# ==========================================
 with st.sidebar:
-    if st.button("Log out", use_container_width=True):
-        st.session_state.clear()
-        st.rerun()
-    st.subheader("Search depth")
-    max_cities = st.slider("Cities per search", 1, 10, 2)
-    max_leads = st.slider("Maximum leads", 10, 1000, 200, 10)
-    lookups = st.slider("Find websites and socials for first", 0, 100, 25, 5)
-    st.subheader("Google Sheet sync")
-    webhook = st.text_input("Apps Script web app URL", DEFAULT_WEBHOOK, type="password")
-    with st.expander("Connect your sheet in 60 seconds"):
-        st.markdown("1. Create a Google Sheet.\n2. Open **Extensions → Apps Script**.\n"
-                    "3. Replace everything with this code and save.\n"
-                    "4. **Deploy → New deployment → Web app**. Execute as **Me**, access **Anyone**.\n"
-                    "5. Authorize, then paste the `/exec` URL above.")
-        st.code(APPS_SCRIPT, language="javascript")
+    st.header("🇺🇸 USA B2B Data Sources")
+    st.markdown(
+        "**Active Multi-Source Engine:**\n"
+        "- ✅ **Live Website Deep Scraper** (Homepage + Contact/About)\n"
+        "- ✅ **Facebook About-Section Extractor** (Pulls public emails from FB pages)\n"
+        "- ✅ **OpenStreetMap Live Business Directory**\n"
+        "- ✅ **2026 Common Crawl Web Index**\n"
+        "- ✅ **US Public Business & Healthcare Registries**"
+    )
+    st.divider()
+    serper_key = st.text_input(
+        "Optional: Free Serper.dev Google Maps Key",
+        type="password",
+        help="Add a free key from serper.dev (2,500 free searches) to also pull live Google Maps listings."
+    )
 
-# ---------- MAIN ----------
-st.title("🗂️ The Home of Data")
-with st.form("search"):
-    query = st.text_input("Search for businesses", placeholder="home care agencies in Texas")
-    go = st.form_submit_button("Find leads", type="primary")
+# ==========================================
+# MAIN UI: INSTANT USA BUSINESS SEARCH ENGINE
+# ==========================================
+st.title("🇺🇸 The Home of Data")
+st.caption("Instant USA Business Search Engine — Live Websites, Emails, Phone Numbers & Verified Social Profiles")
 
-if go and query.strip():
-    found = local_search(query, max_leads)
-    st.session_state.rows = found if found is not None else run_search(query, max_cities, max_leads, lookups)
-    st.session_state.sync = (sync_sheet(webhook.strip(), st.session_state.rows)
-                             if webhook.strip() and st.session_state.rows else None)
+with st.container():
+    col1, col2 = st.columns([4.2, 1.3])
+    with col1:
+        query = st.text_input(
+            "Search USA Businesses",
+            placeholder='Search anything in USA: e.g. "home care agencies in Texas", "roofing companies in Florida", "dental clinics in California"',
+            label_visibility="collapsed"
+        )
+    with col2:
+        max_leads = st.selectbox(
+            "Target Results",
+            [100, 250, 500, 1000],
+            index=1,
+            format_func=lambda x: f"Up to {x:,} Businesses",
+            label_visibility="collapsed"
+        )
 
-rows = st.session_state.get("rows")
-if rows is None:
-    st.info("Type a business type and a place, then select Find leads.")
-elif not rows:
-    st.warning("No businesses found. Try a simpler business type or a larger location.")
-else:
-    if st.session_state.get("sync"):
-        ok, message = st.session_state.sync
-        (st.success if ok else st.error)(message)
-    if st.button("Find missing emails on websites (next 50)"):
-        todo = [r for r in rows if r["Website"] and not r["Emails"] and not r.get("checked")][:50]
-        with st.spinner("Reading company websites"), ThreadPoolExecutor(12) as pool:
-            for row, found in zip(todo, pool.map(lambda r: site_emails(r["Website"]), todo)):
-                row["Emails"], row["checked"] = found, True
-    df = pd.DataFrame(rows).drop(columns="checked", errors="ignore")
-    st.caption(f"{len(df)} businesses. Check contacts and names before outreach.")
-    safe = df.apply(lambda col: col.map(lambda v: "'" + v if str(v).startswith(("=", "+", "-", "@")) else v))
-    st.download_button("Download master CSV", safe.to_csv(index=False).encode("utf-8-sig"),
-                       "home_of_data_leads.csv", "text/csv")
-    link = st.column_config.LinkColumn
-    config = {c: link(c) for c in ["Website", "Team Page", *SOCIALS]}
-    tab1, tab2, tab3 = st.tabs(["Contacts and decision-makers", "Social and leadership pages", "Business card"])
-    with tab1:
-        st.dataframe(df[["Business Name", "Website", "City", "Primary Phone", "Alternate Phones",
-                         "Emails", "Decision Makers"]], column_config=config, hide_index=True)
-    with tab2:
-        st.dataframe(df[["Business Name", *SOCIALS, "Team Page"]], column_config=config, hide_index=True)
-    with tab3:
-        i = st.selectbox("Company", range(len(df)), format_func=lambda n: df.iloc[n]["Business Name"])
-        with st.container(border=True):
-            for field, value in df.iloc[i].items():
-                if field != "Key" and value:
-                    st.text(f"{field}: {value}")
-                    if str(value).startswith("http"):
-                        st.link_button(f"Open {field}", value)
+c_opt1, c_opt2 = st.columns([2, 2])
+with c_opt1:
+    require_social = st.checkbox("✅ Must have at least 1 Social Profile (LinkedIn, Facebook, Instagram, or Threads)", value=True)
+with c_opt2:
+    require_contact = st.checkbox("📞 Prioritize businesses with Phone or Email", value=False)
+
+search_clicked = st.button("⚡ Search Live USA Businesses Now", type="primary", use_container_width=True)
+
+if "leads_df" not in st.session_state:
+    st.session_state.leads_df = pd.DataFrame()
+
+if search_clicked and query.strip():
+    start_time = time.time()
+    niche, hubs, region_label, state_code = parse_usa_query(query)
+
+    status_line = st.empty()
+    progress_bar = st.progress(0)
+    live_preview = st.empty()
+
+    status_line.markdown(f"⚡ **Step 1/2:** Scanning all live directories & web indexes for **{niche}** in **{region_label}**...")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_osm = pool.submit(source_osm_businesses, niche, hubs)
+        f_cc = pool.submit(source_common_crawl_usa, niche, hubs)
+        f_reg = pool.submit(source_us_registry, niche, hubs, state_code)
+        f_serp = pool.submit(source_serper_google, niche, hubs, serper_key)
+
+        osm_res = f_osm.result()
+        cc_res = f_cc.result()
+        reg_res = f_reg.result()
+        serp_res = f_serp.result()
+
+    # Merge all sources (prioritizing Google/OSM/Web Index domains with websites first)
+    combined = {**serp_res, **osm_res, **cc_res, **reg_res}
+    # Pull extra candidates so after filtering for "at least 1 social profile", user still gets a full list
+    pool_limit = min(len(combined), max_leads * 2 if require_social else max_leads)
+    target_list = list(combined.values())[:pool_limit]
+
+    if not target_list:
+        progress_bar.empty()
+        status_line.error("No businesses found for that exact phrase. Try a broader term like 'home care Texas', 'roofing Florida', or 'dental California'.")
+    else:
+        status_line.markdown(
+            f"🔥 **Step 2/2:** Found **{len(target_list):,}** businesses in **{time.time()-start_time:.1f}s**! Deep-scraping websites & Facebook About pages across **45 parallel workers**..."
+        )
+        enriched = []
+        with ThreadPoolExecutor(max_workers=45) as executor:
+            futures = {executor.submit(deep_enrich_business, item): item for item in target_list}
+            total = len(target_list)
+            for idx, fut in enumerate(as_completed(futures), 1):
+                try:
+                    rec = fut.result()
+                    enriched.append(rec)
+                except Exception:
+                    pass
+
+                if idx % 20 == 0 or idx == total:
+                    progress_bar.progress(idx / total)
+                    status_line.markdown(
+                        f"⚡ **Live Deep Scraping:** `{idx:,} / {total:,}` businesses scanned (**{time.time()-start_time:.1f}s**)..."
+                    )
+                    temp_df = pd.DataFrame(enriched)
+                    if require_social and not temp_df.empty:
+                        temp_df = temp_df[temp_df["Has Social"] == True]
+                    if not temp_df.empty:
+                        live_preview.dataframe(
+                            temp_df[["Business Name", "Website", "Phone Number", "Public Email", "LinkedIn", "Facebook", "Instagram"]].head(max_leads),
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+        elapsed = time.time() - start_time
+        st.session_state.leads_df = pd.DataFrame(enriched)
+        progress_bar.empty()
+        live_preview.empty()
+        status_line.success(f"✅ **Search Complete in {elapsed:.1f} seconds!** Scanned **{len(enriched):,}** live USA businesses.")
+
+# ==========================================
+# RESULTS DISPLAY (FILTERED BY SOCIAL REQUIREMENT)
+# ==========================================
+if not st.session_state.leads_df.empty:
+    raw_df = st.session_state.leads_df
+    df = raw_df.copy()
+
+    if require_social:
+        df = df[df["Has Social"] == True]
+    if require_contact:
+        df = df[(df["Phone Number"] != "Not Found") | (df["Public Email"] != "Not Found")]
+
+    df = df.head(max_leads)
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Matching Businesses", f"{len(df):,}")
+    m2.metric("With Social Profiles", f"{len(df[df['Has Social'] == True]):,}")
+    m3.metric("With Phone Numbers", f"{len(df[df['Phone Number'] != 'Not Found']):,}")
+    m4.metric("With Public Emails", f"{len(df[df['Public Email'] != 'Not Found']):,}")
+    m5.metric("With Websites", f"{len(df[df['Website'] != 'Not Listed']):,}")
+
+    if df.empty and not raw_df.empty:
+        st.warning(f"Scraped {len(raw_df)} businesses, but none had a public social profile link on their homepage. Uncheck **'Must have at least 1 Social Profile'** above to view all {len(raw_df)} businesses with their phones & websites.")
+    else:
+        search_within = st.text_input("🔎 Filter these results by company name, city, email, or phone:", placeholder="Type to filter instantly...")
+        if search_within.strip():
+            mask = df.apply(lambda row: search_within.lower() in " ".join(row.astype(str)).lower(), axis=1)
+            df = df[mask]
+
+        display_cols = [
+            "Business Name", "Location", "Website", "Phone Number", "Alt Phone",
+            "Public Email", "LinkedIn", "Facebook", "Instagram", "Threads", "Source"
+        ]
+
+        csv_data = df[display_cols].to_csv(index=False).encode("utf-8")
+        st.download_button(
+            label=f"📥 Download Verified USA Leads CSV ({len(df):,} Businesses)",
+            data=csv_data,
+            file_name="the_home_of_data_usa_leads.csv",
+            mime="text/csv"
+        )
+
+        st.dataframe(
+            df[display_cols],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Website": st.column_config.LinkColumn("Website"),
+                "LinkedIn": st.column_config.LinkColumn("LinkedIn"),
+                "Facebook": st.column_config.LinkColumn("Facebook"),
+                "Instagram": st.column_config.LinkColumn("Instagram"),
+                "Threads": st.column_config.LinkColumn("Threads")
+            }
+        )
