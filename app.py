@@ -10,15 +10,15 @@ st.set_page_config(page_title="The Home of Data | Universal Lead Engine", page_i
 st.title("🔎 The Home of Data")
 st.caption("Universal B2B Search Engine — Search any business, industry, city, state, or 30+ countries worldwide.")
 
-query_input = st.text_input("Search Bar", label_visibility="collapsed", placeholder="Search anything... e.g., home care agencies in Texas, software houses in Pakistan, real estate in UAE")
+query_input = st.text_input("Search Bar", label_visibility="collapsed", placeholder="Search anything... e.g., home care agencies in California, software houses in Pakistan, real estate in UAE")
 c_opt1, c_opt2, c_opt3 = st.columns(3)
 only_verified = c_opt1.checkbox("Hide empty rows (require Phone, Email, or Socials)", value=True)
 hunt_owners = c_opt2.checkbox("Deep-Hunt Owner / Founder / CEO", value=True)
-scan_limit = c_opt3.slider("Max businesses to scan", 10, 60, 30)
+scan_limit = c_opt3.slider("Max businesses to scan", 10, 60, 35)
 
 REGIONS = {
     'usa': ['New York NY', 'Los Angeles CA', 'Chicago IL', 'Houston TX'], 'united states': ['New York NY', 'Los Angeles CA', 'Houston TX', 'Miami FL'],
-    'texas': ['Houston TX', 'Dallas TX', 'Austin TX', 'San Antonio TX'], 'california': ['Los Angeles CA', 'San Francisco CA', 'San Diego CA'],
+    'texas': ['Houston TX', 'Dallas TX', 'Austin TX', 'San Antonio TX'], 'california': ['Los Angeles CA', 'San Francisco CA', 'San Diego CA', 'Sacramento CA'],
     'florida': ['Miami FL', 'Orlando FL', 'Tampa FL', 'Jacksonville FL'], 'new york': ['New York NY', 'Brooklyn NY', 'Buffalo NY'],
     'uk': ['London UK', 'Manchester UK', 'Birmingham UK', 'Leeds UK'], 'united kingdom': ['London UK', 'Manchester UK', 'Birmingham UK'],
     'pakistan': ['Islamabad Pakistan', 'Lahore Pakistan', 'Karachi Pakistan', 'Rawalpindi Pakistan'],
@@ -54,7 +54,7 @@ def expand_queries(raw_q):
     for reg, cities in sorted(REGIONS.items(), key=lambda x: -len(x[0])):
         if re.search(rf'\b{re.escape(reg)}\b', low_q):
             niche = re.sub(rf'\b(in|across|near)?\s*{re.escape(reg)}\b', '', low_q).strip()
-            return [f"{niche} in {c}" for c in cities], f"Expanded '{reg.title()}' across {len(cities)} major hubs!"
+            return [f"{niche} {c}" for c in cities], f"Expanded '{reg.title()}' across {len(cities)} major hubs!"
     return [clean_q], None
 
 if st.button("🔎 Search Universal Data", type="primary", use_container_width=True):
@@ -62,12 +62,12 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
     else:
         status, found = st.empty(), {}
         sub_qs, note = expand_queries(query_input)
-        per_q = max(12, (scan_limit // len(sub_qs)) + 6)
+        per_q = max(15, (scan_limit // len(sub_qs)) + 10)
         for idx, sq in enumerate(sub_qs):
             status.info(f"🌐 {note or 'Scanning global web'} ({idx+1}/{len(sub_qs)}): **{sq}**...")
             try:
                 with DDGS() as ddgs:
-                    for r in ddgs.text(f'{sq} "contact us"', max_results=per_q):
+                    for r in ddgs.text(f"{sq} contact", max_results=per_q):
                         href, title = r.get('href', ''), r.get('title', '').split('|')[0].split('-')[0].strip()
                         dom = urlparse(href).netloc.lower().replace('www.', '')
                         if href.startswith('http') and dom and not any(b in dom for b in BLOCKED) and dom not in found:
@@ -76,9 +76,9 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
             if len(found) >= scan_limit: break
 
         items = list(found.values())[:scan_limit]
-        if not items: status.empty(); st.error("Search engine asked for a brief cooldown—wait 10 seconds and click Search again!")
+        if not items: status.empty(); st.error("Search engine rate-limited—wait 10 seconds and click Search again!")
         else:
-            status.info(f"🕵️ Fast-crawling {len(items)} websites in parallel (~8 seconds)...")
+            status.info(f"🕵️ Deep-crawling {len(items)} websites in parallel (~8 seconds)...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
             def enrich(b):
                 name, url = b['name'], b['url']; emails, phones = set(), set(); extract_contacts(b['snip'], emails, phones)
@@ -118,4 +118,3 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                             if ph and li_dom in ph[0].get('href', ''): owner = f"{ph[0]['title'].split('-')[0].strip()} ({ph[0]['href']})"
                     except Exception: pass
                 return {'Business Name': name, 'Owner / Founder / CEO': owner, 'Phone Number': list(phones)[0] if phones else 'N/A', 'Email Address': ', '.join(list(emails)[:3]) if emails else 'N/A', 'Website': url, 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / About Page': team}
-            with ThreadPoolExecutor(max_workers=12) as ex: results = list(ex.map(enrich, items))
