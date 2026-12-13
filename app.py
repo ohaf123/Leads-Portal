@@ -28,7 +28,6 @@ st.set_page_config(
 # ==========================================
 st.markdown("""
 <style>
-    /* Clean Modern Header & Typography */
     .main-header {
         background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%);
         border: 1px solid #334155;
@@ -66,8 +65,6 @@ st.markdown("""
         margin-top: 0.35rem;
         margin-bottom: 0;
     }
-
-    /* Metric Cards */
     .metric-card {
         background: #1e293b;
         border: 1px solid #334155;
@@ -94,14 +91,14 @@ st.markdown("""
         letter-spacing: 0.05em;
         margin-top: 0.25rem;
     }
-
-    /* Business Inspect Card */
     .inspect-card {
         background: #0f172a;
         border: 1px solid #334155;
         border-radius: 14px;
         padding: 1.5rem;
         margin-top: 0.8rem;
+        color: #e2e8f0;
+        line-height: 1.7;
     }
     .inspect-header {
         font-size: 1.35rem;
@@ -117,10 +114,9 @@ st.markdown("""
         color: #38bdf8;
         border: 1px solid #334155;
         border-radius: 6px;
-        padding: 0.25rem 0.65rem;
+        padding: 0.2rem 0.65rem;
         font-size: 0.82rem;
-        margin-right: 0.4rem;
-        margin-bottom: 0.4rem;
+        margin-left: 0.5rem;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -229,7 +225,6 @@ APPS_SCRIPT_CODE = """function doPost(e) {
 # GLOBAL MULTI-CITY SLICER (30+ COUNTRIES & US STATES)
 # ==========================================
 LOCATION_HUBS = {
-    # Major US States
     "texas": ["Houston, TX", "Dallas, TX", "Austin, TX", "San Antonio, TX", "Fort Worth, TX", "El Paso, TX", "Plano, TX"],
     "california": ["Los Angeles, CA", "San Francisco, CA", "San Diego, CA", "San Jose, CA", "Sacramento, CA", "Fresno, CA", "Irvine, CA"],
     "florida": ["Miami, FL", "Orlando, FL", "Tampa, FL", "Jacksonville, FL", "Fort Lauderdale, FL", "St. Petersburg, FL", "West Palm Beach, FL"],
@@ -247,7 +242,6 @@ LOCATION_HUBS = {
     "massachusetts": ["Boston, MA", "Worcester, MA", "Cambridge, MA", "Springfield, MA"],
     "tennessee": ["Nashville, TN", "Memphis, TN", "Knoxville, TN", "Chattanooga, TN"],
     "colorado": ["Denver, CO", "Colorado Springs, CO", "Aurora, CO", "Boulder, CO"],
-
-    # 30+ Global Countries
     "usa": ["New York, NY", "Los Angeles, CA", "Chicago, IL", "Houston, TX", "Miami, FL", "Dallas, TX", "Atlanta, GA", "Seattle, WA"],
     "united states": ["New York, NY", "Los Angeles, CA", "Chicago, IL", "Houston, TX", "Miami, FL", "Dallas, TX", "Atlanta, GA", "Seattle, WA"],
+    "uk": ["London, UK", "Manchester, UK", "Birmingham, UK", "Leeds, UK", "Glasgow, UK", "Bristol, UK"],
