@@ -117,6 +117,8 @@ SEARCH_GATE = threading.Semaphore(2)  # keeps DuckDuckGo from rate-limiting us
 # ---------- HELPERS ----------
 def ddg(query, n=10):
     for attempt in range(2):
+        if sum(e.startswith(("Timeout", "Ratelimit")) for e in SEARCH_ERRORS) >= 4:
+            return []
         try:
             with SEARCH_GATE:
                 return list(DDGS().text(query, max_results=n))
@@ -242,7 +244,7 @@ def osm_search(niche, region, cc, cities, limit):
         except (requests.RequestException, ValueError, KeyError):
             continue
     if elements is None:
-        st.warning("OpenStreetMap is busy right now, so these results rely on web search only.")
+        st.warning("OpenStreetMap is busy right now, so its map listings are missing from this run.")
         return []
     out = []
     for e in elements:
@@ -339,8 +341,15 @@ def own_profile(link, tokens):
 
 
 def find_website(name, city, phone, tokens):
-    for hit in ddg(f'"{name}" {city}', 6):
-        url = hit.get("href", "")
+    slug = squash(name)
+    guess = [f"https://{slug}.com/"] if len(slug) >= 8 else []
+
+    def candidates():
+        yield from guess
+        for hit in ddg(f'"{name}" {city}', 6):
+            yield hit.get("href", "")
+
+    for url in candidates():
         if not url.startswith("http") or blocked(url) or not any(t in squash(domain(url)) for t in tokens):
             continue
         root = f"{urlparse(url).scheme}://{urlparse(url).netloc}/"
@@ -434,7 +443,7 @@ def run_search(query, max_cities, max_leads, lookups):
     web = web_search(niche, region, cities)
     st.caption(f"Found {len(npi)} in the US registry, {len(osm)} listings on OpenStreetMap and {len(web)} on web search.")
     if not web and SEARCH_ERRORS:
-        st.error(f"Web search failed. Wait 10 minutes, then retry with 2 cities. Details: {SEARCH_ERRORS[-1]}")
+        st.error(f"Web search is unavailable, so some websites and social profiles will be blank. Details: {SEARCH_ERRORS[-1]}")
     raw = npi + osm + web
     found = {}
     for lead in raw:
