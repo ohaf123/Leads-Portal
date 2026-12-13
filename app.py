@@ -110,7 +110,8 @@ ROLE = r"(?i:co-?founder|founder|owner|chief executive officer|ceo|(?<!vice )pre
 NAME = r"[A-Z][a-z'\-]+(?: [A-Z]\.)?(?: [A-Z][a-z'\-]+){1,2}"
 NOT_NAMES = set("our the about contact team read meet home care services us message from company "
                 "business new your learn more and of founder owner president director".split())
-SEARCH_GATE = threading.Semaphore(3)  # keeps DuckDuckGo from rate-limiting us
+SEARCH_ERRORS = []
+SEARCH_GATE = threading.Semaphore(2)  # keeps DuckDuckGo from rate-limiting us
 
 
 # ---------- HELPERS ----------
@@ -119,7 +120,8 @@ def ddg(query, n=10):
         try:
             with SEARCH_GATE:
                 return list(DDGS().text(query, max_results=n))
-        except Exception:
+        except Exception as e:
+            SEARCH_ERRORS.append(f"{type(e).__name__}: {e}"[:200])
             time.sleep(1.5 * (attempt + 1))
     return []
 
@@ -183,7 +185,7 @@ def uniq(items, key=lambda x: x.lower()):
 
 def fetch(url):
     try:
-        r = requests.get(url, headers=UA, timeout=8)
+        r = requests.get(url, headers=UA, timeout=5)
         if r.ok and "html" in r.headers.get("content-type", ""):
             return r.text[:800_000], r.url
     except requests.RequestException:
@@ -230,12 +232,17 @@ def osm_search(niche, region, cc, cities, limit):
     safe = re.sub(r"[^a-z0-9 ]", "", niche).rstrip("s")
     tags = next((v for k, v in OSM_TAGS.items() if re.search(rf"\b{k}", niche)), [f'"name"~"{safe}",i'])
     body = "".join(f"nwr[{t}](around:15000,{la},{lo});" for t in tags for la, lo in points)
-    data = {"data": f"[out:json][timeout:40];({body});out tags {limit};"}
-    try:
-        elements = requests.post("https://overpass-api.de/api/interpreter",
-                                 data=data, headers=UA, timeout=50).json()["elements"]
-    except (requests.RequestException, ValueError, KeyError):
-        st.warning("OpenStreetMap is busy right now, so these results may rely on web search only.")
+    data = {"data": f"[out:json][timeout:18];({body});out tags {limit};"}
+    elements = None
+    for server in ("https://overpass-api.de/api/interpreter",
+                   "https://overpass.private.coffee/api/interpreter"):
+        try:
+            elements = requests.post(server, data=data, headers=UA, timeout=20).json()["elements"]
+            break
+        except (requests.RequestException, ValueError, KeyError):
+            continue
+    if elements is None:
+        st.warning("OpenStreetMap is busy right now, so these results rely on web search only.")
         return []
     out = []
     for e in elements:
@@ -336,7 +343,12 @@ def run_search(query, max_cities, max_leads, deep):
     niche, region, cc, cities = parse_query(query)
     cities = cities[:max_cities]
     bar = st.progress(0.05, "Searching OpenStreetMap and the web")
-    raw = osm_search(niche, region, cc, cities, max_leads) + web_search(niche, region, cities)
+    osm = osm_search(niche, region, cc, cities, max_leads)
+    web = web_search(niche, region, cities)
+    st.caption(f"Found {len(osm)} listings on OpenStreetMap and {len(web)} on web search.")
+    if not web and SEARCH_ERRORS:
+        st.error(f"Web search failed. Wait 10 minutes, then retry with 2 cities. Details: {SEARCH_ERRORS[-1]}")
+    raw = osm + web
     found = {}
     for lead in raw:
         key = domain(lead["url"]) if lead["url"] else lead["name"].lower() + lead["phone"]
@@ -344,7 +356,7 @@ def run_search(query, max_cities, max_leads, deep):
             found.setdefault(key, lead)
     batch, rows = list(found.values())[:max_leads], []
     with ThreadPoolExecutor(12) as pool:
-        jobs = [pool.submit(enrich, lead, deep) for lead in batch]
+        jobs = [pool.submit(enrich, lead, deep and n < 25) for n, lead in enumerate(batch)]
         for i, job in enumerate(as_completed(jobs), 1):
             try:
                 rows.append(job.result())
@@ -402,9 +414,9 @@ with st.sidebar:
         st.session_state.clear()
         st.rerun()
     st.subheader("Search depth")
-    max_cities = st.slider("Cities per search", 1, 10, 4)
-    max_leads = st.slider("Maximum leads", 10, 300, 60, 10)
-    deep = st.toggle("LinkedIn and social lookup", True)
+    max_cities = st.slider("Cities per search", 1, 10, 2)
+    max_leads = st.slider("Maximum leads", 10, 300, 30, 10)
+    deep = st.toggle("LinkedIn and social lookup (slow, first 25 leads)", False)
     st.subheader("Google Sheet sync")
     webhook = st.text_input("Apps Script web app URL", DEFAULT_WEBHOOK, type="password")
     with st.expander("Connect your sheet in 60 seconds"):
