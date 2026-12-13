@@ -106,7 +106,7 @@ def discover_osm_leads(niche: str, hubs: list):
     for hub in hubs[:5]:
         try:
             geo_res = requests.get(
-                "https://open-meteo.com",
+                "https://geocoding-api.open-meteo.com/v1/search",
                 params={"name": hub.split(",")[0], "count": 1, "language": "en", "format": "json"},
                 timeout=6
             ).json()
@@ -124,7 +124,7 @@ def discover_osm_leads(niche: str, hubs: list):
             out center 150;
             """
             ov_res = requests.post(
-                "https://overpass-api.de",
+                "https://overpass-api.de/api/interpreter",
                 data={"data": overpass_query},
                 timeout=14
             ).json()
@@ -187,4 +187,320 @@ def discover_ddg_leads(niche: str, hubs: list):
                     if any(domain.endswith(ext) for ext in [".gov", ".edu", ".org"]):
                         continue
 
-                    clean_name = re.split(r"\s[\|\-\–\—\:]\s", title)[0].strip()
+                    clean_name = re.split(r"\s[|\-\–\—\:]\s", title)[0].strip()
+                    if len(clean_name) < 2 or len(clean_name) > 70:
+                        clean_name = domain.split(".")[0].replace("-", " ").title()
+
+                    if domain not in ddg_leads:
+                        ddg_leads[domain] = {
+                            "Business Name": clean_name,
+                            "Website": f"{parsed.scheme}://{parsed.netloc}",
+                            "Domain": domain,
+                            "Hub": q,
+                            "OSM Phone": "",
+                            "OSM Email": ""
+                        }
+                time.sleep(0.35)
+            except Exception:
+                continue
+
+    return ddg_leads
+
+# ==========================================
+# DATA EXTRACTION HELPERS (PHONES, EMAILS, LEADERS)
+# ==========================================
+def extract_phones(text: str, seed_phone: str = ""):
+    raw_matches = re.findall(
+        r"(?:\+?\d{1,3}[\s\-.]?)?\(?\d{2,4}\)?[\s\-.]?\d{3,4}[\s\-.]?\d{3,4}",
+        text
+    )
+    if seed_phone:
+        raw_matches.insert(0, seed_phone)
+
+    valid_phones = []
+    seen_digits = set()
+
+    for m in raw_matches:
+        cleaned = re.sub(r"\s+", " ", m).strip()
+        digits = re.sub(r"\D", "", cleaned)
+
+        if len(digits) < 10 or len(digits) > 15:
+            continue
+        if len(set(digits)) <= 2:
+            continue
+        if any(bad in digits for bad in ["1234567", "0000000", "9999999", "1111111", "55501"]):
+            continue
+        if re.match(r"^(19|20)\d{2}(0[1-9]|1[0-2])", digits):
+            continue
+
+        key = digits[-10:]
+        if key not in seen_digits:
+            seen_digits.add(key)
+            valid_phones.append(cleaned)
+
+    primary = valid_phones[0] if valid_phones else "Not Found"
+    alt = ", ".join(valid_phones[1:4]) if len(valid_phones) > 1 else "None"
+    return primary, alt
+
+def extract_emails(text: str, html: str, seed_email: str = ""):
+    found = set()
+    if seed_email and "@" in seed_email:
+        found.add(seed_email.lower().strip())
+
+    mailto_matches = re.findall(r"mailto:([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})", html, re.IGNORECASE)
+    text_matches = re.findall(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", text)
+
+    for em in mailto_matches + text_matches:
+        em_l = em.lower().strip()
+        if any(em_l.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js"]):
+            continue
+        if any(bad in em_l for bad in ["example.com", "domain.com", "sentry.io", "wixpress.com", "email.com", "@2x"]):
+            continue
+        if len(em_l.split("@")[0]) > 35:
+            continue
+        found.add(em_l)
+
+    return ", ".join(sorted(found)[:4]) if found else "Not Found"
+
+def extract_decision_makers(text: str, company_name: str):
+    titles = r"(?:Founder|Co-Founder|CEO|Chief Executive Officer|Owner|President|Managing Director|Managing Partner|Principal)"
+    patterns = [
+        rf"([A-Z][a-z]{{1,15}}\s+[A-Z][a-z]{{1,18}})\s*(?:,|-|\–|\|)\s*{titles}",
+        rf"{titles}\s*(?::|-|\–|\|)?\s*([A-Z][a-z]{{1,15}}\s+[A-Z][a-z]{{1,18}})"
+    ]
+    leaders = []
+    for pat in patterns:
+        for match in re.findall(pat, text):
+            name = match.strip()
+            if name not in leaders and len(name.split()) == 2:
+                leaders.append(name)
+        if leaders:
+            break
+
+    if not leaders:
+        try:
+            with DDGS() as ddgs:
+                q = f'site:linkedin.com/in "{company_name}" (Founder OR CEO OR Owner OR President OR "Managing Director")'
+                res = list(ddgs.text(q, max_results=2))
+                for r in res:
+                    t = r.get("title", "")
+                    candidate = re.split(r"\s[-|\–]\s", t)[0].strip()
+                    if 2 <= len(candidate.split()) <= 3 and all(w[0].isupper() for w in candidate.split() if w.isalpha()):
+                        leaders.append(f"{candidate} (LinkedIn)")
+                        break
+        except Exception:
+            pass
+
+    return ", ".join(leaders[:2]) if leaders else "Not Listed"
+
+# ==========================================
+# PARALLEL DEEP SITE CRAWLER (12 WORKERS)
+# ==========================================
+def enrich_single_business(lead: dict):
+    base_url = lead["Website"]
+    all_text = ""
+    all_html = ""
+    socials = {"LinkedIn": "", "Instagram": "", "Facebook": "", "Threads": ""}
+    team_page = ""
+
+    candidate_paths = ["", "/contact", "/contact-us", "/about", "/about-us", "/team", "/leadership", "/our-team"]
+    visited = set()
+
+    try:
+        resp = requests.get(base_url, headers=HEADERS, timeout=7)
+        if resp.status_code == 200:
+            visited.add(base_url.rstrip("/"))
+            all_html += resp.text
+            soup = BeautifulSoup(resp.text, "html.parser")
+            all_text += " " + soup.get_text(" ", strip=True)
+
+            discovered_subpages = []
+            for a in soup.find_all("a", href=True):
+                href = a["href"].strip()
+                full_url = urljoin(base_url, href)
+                low_url = full_url.lower()
+
+                if "linkedin.com/" in low_url and not socials["LinkedIn"]:
+                    socials["LinkedIn"] = full_url
+                elif "instagram.com/" in low_url and not socials["Instagram"]:
+                    socials["Instagram"] = full_url
+                elif "facebook.com/" in low_url and not socials["Facebook"]:
+                    socials["Facebook"] = full_url
+                elif "threads.net/" in low_url and not socials["Threads"]:
+                    socials["Threads"] = full_url
+
+                if urlparse(full_url).netloc == urlparse(base_url).netloc:
+                    if any(k in low_url for k in ["/team", "/leadership", "/about", "/staff", "/founders", "/management"]):
+                        if not team_page:
+                            team_page = full_url
+                    if any(k in low_url for k in ["/contact", "/about", "/team", "/leadership"]):
+                        clean_sub = full_url.split("#")[0].rstrip("/")
+                        if clean_sub not in visited and clean_sub not in discovered_subpages:
+                            discovered_subpages.append(clean_sub)
+
+            for p in candidate_paths[1:]:
+                guess = urljoin(base_url, p).rstrip("/")
+                if guess not in visited and guess not in discovered_subpages:
+                    discovered_subpages.append(guess)
+
+            for sub_url in discovered_subpages[:3]:
+                try:
+                    sub_resp = requests.get(sub_url, headers=HEADERS, timeout=5)
+                    if sub_resp.status_code == 200:
+                        visited.add(sub_url)
+                        all_html += " " + sub_resp.text
+                        sub_soup = BeautifulSoup(sub_resp.text, "html.parser")
+                        all_text += " " + sub_soup.get_text(" ", strip=True)
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    primary_phone, alt_phone = extract_phones(all_text, lead.get("OSM Phone", ""))
+    emails = extract_emails(all_text, all_html, lead.get("OSM Email", ""))
+    decision_maker = extract_decision_makers(all_text, lead["Business Name"])
+
+    return {
+        "Business Name": lead["Business Name"],
+        "Website": base_url,
+        "Primary Phone": primary_phone,
+        "Alternate Phone(s)": alt_phone,
+        "Emails": emails,
+        "Decision-Maker / Leader": decision_maker,
+        "LinkedIn": socials["LinkedIn"] or "Not Found",
+        "Instagram": socials["Instagram"] or "Not Found",
+        "Facebook": socials["Facebook"] or "Not Found",
+        "Threads": socials["Threads"] or "Not Found",
+        "Team / About Page": team_page or "Not Found"
+    }
+
+# ==========================================
+# MAIN UI: UNIVERSAL DISCOVERY & ENRICHMENT PORTAL
+# ==========================================
+st.title("🌐 The Home of Data")
+st.caption("High-Volume Universal B2B Lead Discovery & Deep Website Enrichment Engine")
+
+with st.container():
+    col1, col2 = st.columns([4, 1])
+    with col1:
+        query = st.text_input(
+            "Universal Lead Search",
+            placeholder='e.g. "home care agencies in Texas", "software houses in Pakistan", "dental clinics in UAE"',
+            label_visibility="collapsed"
+        )
+    with col2:
+        max_leads = st.selectbox("Target Volume", [25, 50, 100, 150], index=1, label_visibility="collapsed")
+
+search_clicked = st.button("🚀 Discover & Deep-Enrich Leads", type="primary", use_container_width=True)
+
+if "leads_df" not in st.session_state:
+    st.session_state.leads_df = pd.DataFrame()
+
+if search_clicked and query.strip():
+    niche, hubs, region_label = parse_and_slice_query(query)
+    st.info(f"📍 **Multi-City Slicer Active ({region_label}):** Expanding **{niche}** across `{', '.join(hubs)}`")
+
+    status_box = st.status("Running Multi-Source Discovery & 12-Worker Deep Crawler...", expanded=True)
+
+    with status_box:
+        st.write("🗺️ **Phase 1:** Querying OpenStreetMap Overpass & Open-Meteo Geocoding API...")
+        osm_results = discover_osm_leads(niche, hubs)
+        st.write(f"✅ Found **{len(osm_results)}** map-verified business domains.")
+
+        st.write("🔎 **Phase 2:** Running DuckDuckGo multi-hub web discovery (filtering out directories)...")
+        ddg_results = discover_ddg_leads(niche, hubs)
+        st.write(f"✅ Found **{len(ddg_results)}** web-discovered business domains.")
+
+        combined = {**osm_results, **ddg_results}
+        target_list = list(combined.values())[:max_leads]
+        st.write(f"⚡ **Phase 3:** Deep-crawling **{len(target_list)}** unique websites across 12 parallel workers...")
+
+        progress_bar = st.progress(0)
+        enriched_records = []
+
+        with ThreadPoolExecutor(max_workers=12) as executor:
+            futures = {executor.submit(enrich_single_business, item): item for item in target_list}
+            for idx, future in enumerate(as_completed(futures), 1):
+                try:
+                    enriched_records.append(future.result())
+                except Exception:
+                    pass
+                progress_bar.progress(idx / max(len(target_list), 1))
+
+        status_box.update(label=f"✅ Extraction Complete! Enriched {len(enriched_records)} B2B Leads.", state="complete", expanded=False)
+
+    if enriched_records:
+        st.session_state.leads_df = pd.DataFrame(enriched_records)
+    else:
+        st.warning("No matching business websites were extracted. Try broadening your location or industry keywords.")
+
+# ==========================================
+# RESULTS DISPLAY (3 INTERACTIVE TABS + CSV)
+# ==========================================
+if not st.session_state.leads_df.empty:
+    df = st.session_state.leads_df
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Total Businesses", len(df))
+    m2.metric("With Phone Numbers", len(df[df["Primary Phone"] != "Not Found"]))
+    m3.metric("With Public Emails", len(df[df["Emails"] != "Not Found"]))
+    m4.metric("Decision-Makers Found", len(df[df["Decision-Maker / Leader"] != "Not Listed"]))
+
+    csv_data = df.to_csv(index=False).encode("utf-8")
+    st.download_button(
+        label="📥 Download Master CSV",
+        data=csv_data,
+        file_name="the_home_of_data_leads.csv",
+        mime="text/csv"
+    )
+
+    tab1, tab2, tab3 = st.tabs([
+        "📋 Tab 1: Core Contacts & Decision-Makers",
+        "🔗 Tab 2: Social Profiles & Leadership Pages",
+        "🪪 Tab 3: Click-to-Inspect Business Card"
+    ])
+
+    with tab1:
+        core_cols = ["Business Name", "Website", "Primary Phone", "Alternate Phone(s)", "Emails", "Decision-Maker / Leader"]
+        st.dataframe(
+            df[core_cols],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Website": st.column_config.LinkColumn("Website")
+            }
+        )
+
+    with tab2:
+        social_cols = ["Business Name", "LinkedIn", "Instagram", "Facebook", "Threads", "Team / About Page"]
+        st.dataframe(
+            df[social_cols],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "LinkedIn": st.column_config.LinkColumn("LinkedIn"),
+                "Instagram": st.column_config.LinkColumn("Instagram"),
+                "Facebook": st.column_config.LinkColumn("Facebook"),
+                "Threads": st.column_config.LinkColumn("Threads"),
+                "Team / About Page": st.column_config.LinkColumn("Team / About Page")
+            }
+        )
+
+    with tab3:
+        selected_biz = st.selectbox("Select a Business to Inspect", df["Business Name"].tolist())
+        row = df[df["Business Name"] == selected_biz].iloc[0]
+
+        st.markdown(f"### 🏢 {row['Business Name']}")
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown(f"**🌐 Website:** {row['Website']}")
+            st.markdown(f"**📞 Primary Phone:** `{row['Primary Phone']}`")
+            st.markdown(f"**📱 Alternate Phone(s):** `{row['Alternate Phone(s)']}`")
+            st.markdown(f"**✉️ Public Email(s):** `{row['Emails']}`")
+            st.markdown(f"**👤 Decision-Maker / Leader:** **{row['Decision-Maker / Leader']}**")
+        with c2:
+            st.markdown(f"**💼 LinkedIn:** {row['LinkedIn']}")
+            st.markdown(f"**📸 Instagram:** {row['Instagram']}")
+            st.markdown(f"**📘 Facebook:** {row['Facebook']}")
+            st.markdown(f"**🧵 Threads:** {row['Threads']}")
+            st.markdown(f"**👥 Team / About Page:** {row['Team / About Page']}")
