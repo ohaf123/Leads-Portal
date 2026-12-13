@@ -108,21 +108,27 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
                             if 'linkedin.com' in low and not li: li = full
                             elif 'instagram.com' in low and not ig: ig = full
                             elif 'facebook.com' in low and not fb: fb = full
-                            elif 'threads.net' in low and not th: th = full
-                            elif any(w in low for w in ['team', 'about', 'leadership', 'founder']) and not team: team = full
-                        for pg in pages:
-                            try:
-                                p_txt = requests.get(pg, headers=hdrs, timeout=4).text
-                                extract_contacts(p_txt, emails, phones)
-                                if owner == 'N/A':
-                                    m = EXEC_RE.search(BeautifulSoup(p_txt, 'html.parser').get_text(" ", strip=True))
-                                    if m: owner = m.group(0).strip()
-                            except Exception: pass
-                except Exception: pass
-                if hunt_owners and owner == 'N/A':
-                    try:
-                        li_dom = "".join(["linkedin", ".com/in"])
-                        with DDGS() as ddgs:
+                          with ThreadPoolExecutor(max_workers=12) as ex: results = list(ex.map(enrich, items))
+            status.empty()
+            df = pd.DataFrame(results)
+            if only_verified and not df.empty: df = df[(df['Email Address'] != 'N/A') | (df['Phone Number'] != 'N/A') | df['LinkedIn'].notna() | df['Instagram'].notna() | df['Facebook'].notna()]
+            st.session_state['leads_df'] = df
+
+if 'leads_df' in st.session_state and not st.session_state['leads_df'].empty:
+    df = st.session_state['leads_df']
+    st.success(f"✅ Found {len(df)} verified businesses!")
+    link_cols = {c: st.column_config.LinkColumn(c) for c in ['Website', 'LinkedIn', 'Instagram', 'Facebook', 'Threads', 'Team / About Page']}
+    t1, t2, t3 = st.tabs(["📋 Core Contacts & Decision-Makers", "🌐 Social Profiles & Team Pages", "🔍 Click-to-Inspect Business Card"])
+    with t1: st.dataframe(df[['Business Name', 'Owner / Founder / CEO', 'Phone Number', 'Email Address', 'Website']], column_config=link_cols, use_container_width=True)
+    with t2: st.dataframe(df[['Business Name', 'LinkedIn', 'Instagram', 'Facebook', 'Threads', 'Team / About Page']], column_config=link_cols, use_container_width=True)
+    with t3:
+        biz = st.selectbox("Click to select any business and view full contact card:", df['Business Name'].tolist())
+        r = df[df['Business Name'] == biz].iloc[0]
+        c1, c2 = st.columns(2)
+        c1.subheader(r['Business Name']); c1.write(f"**👤 Owner/CEO:** {r['Owner / Founder / CEO']}"); c1.write(f"**📞 Phone:** {r['Phone Number']}"); c1.write(f"**✉️ Email:** {r['Email Address']}"); c1.write(f"**🌍 Website:** {r['Website']}")
+        c2.subheader("Social & Team Links"); c2.write(f"**💼 LinkedIn:** {r['LinkedIn'] or 'N/A'}"); c2.write(f"**📸 Instagram:** {r['Instagram'] or 'N/A'}"); c2.write(f"**📘 Facebook:** {r['Facebook'] or 'N/A'}"); c2.write(f"**🧵 Threads:** {r['Threads'] or 'N/A'}"); c2.write(f"**👥 Team Page:** {r['Team / About Page'] or 'N/A'}")
+    st.download_button("📥 Download Complete Master CSV", df.to_csv(index=False).encode('utf-8'), "the_home_of_data_leads.csv", "text/csv", type="primary")
+
                             ph = list(ddgs.text(f'"{name}" (Founder OR CEO OR Owner) site:{li_dom}', max_results=1))
                             if ph and li_dom in ph[0].get('href', ''): owner = f"{ph[0]['title'].split('-')[0].strip()} ({ph[0]['href']})"
                     except Exception: pass
