@@ -18,7 +18,7 @@ st.set_page_config(
 )
 
 # ==========================================
-# USA STATES & EXPANDED COMMERCIAL HUBS (25-30 CITIES PER MAJOR STATE)
+# USA STATES & EXPANDED COMMERCIAL HUBS
 # ==========================================
 US_STATES = {
     "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA",
@@ -140,10 +140,8 @@ def parse_usa_query(raw_query: str):
         return raw_query, USA_HUBS["usa"][:15], "USA", None
 
 # ==========================================
-# MULTI-SOURCE DISCOVERY LAYER (MAXIMIZED VOLUME)
+# MULTI-SOURCE DISCOVERY LAYER
 # ==========================================
-
-# 1. OpenStreetMap Overpass API (Scaled across ALL 20-30 Hubs + 30km radius)
 def source_osm_businesses(niche: str, hubs: list):
     leads = {}
     stop_words = {"in", "the", "and", "for", "of", "services", "service", "agency", "agencies", "company", "companies", "solutions", "group", "inc", "llc", "usa"}
@@ -221,7 +219,6 @@ def source_osm_businesses(niche: str, hubs: list):
             leads.update(fut.result())
     return leads
 
-# 2. Common Crawl 2026 Web Index (Multi-Index & Multi-Pattern for 1,500+ Live Domains)
 def source_common_crawl_usa(niche: str, hubs: list):
     cc_leads = {}
     stop_words = {"in", "the", "and", "for", "of", "services", "service", "agency", "agencies", "company", "companies", "solutions", "group", "inc", "llc", "usa"}
@@ -242,7 +239,6 @@ def source_common_crawl_usa(niche: str, hubs: list):
     if first_kw != joined_kw:
         patterns.extend([f"*{first_kw}*.com", f"*{first_kw}*.org"])
 
-    # Also include state-specific domain patterns (e.g. *homecare*tx*.com or *texashomecare*.com)
     if hubs:
         first_hub = hubs[0].lower()
         state_match = re.search(r",\s*([a-z]{2})$", first_hub)
@@ -289,7 +285,6 @@ def source_common_crawl_usa(niche: str, hubs: list):
             cc_leads.update(fut.result())
     return cc_leads
 
-# 3. US Public Business & Healthcare Registry (Multi-Term + City Slicing for 1,500+ Records)
 def source_us_registry(niche: str, hubs: list, state_code: str):
     leads = {}
     n_low = niche.lower()
@@ -303,7 +298,6 @@ def source_us_registry(niche: str, hubs: list, state_code: str):
         base_t = re.sub(r"\b(agencies|agency|centers|center|clinics|clinic|services)\b", "", niche, flags=re.IGNORECASE).strip()
         terms = [base_t or niche]
 
-    # Query both state-wide AND top cities in parallel to break past the 500-per-call API cap
     query_pairs = []
     if state_code:
         for t in terms:
@@ -366,7 +360,6 @@ def source_us_registry(niche: str, hubs: list, state_code: str):
             leads.update(fut.result())
     return leads
 
-# 4. Optional Serper.dev Google Search & Maps API
 def source_serper_google(niche: str, hubs: list, api_key: str):
     leads = {}
     if not api_key.strip():
@@ -420,7 +413,7 @@ def source_serper_google(niche: str, hubs: list, api_key: str):
     return leads
 
 # ==========================================
-# UPGRADED DOMAIN RESOLVER + WEBSITE & FACEBOOK DEEP SCRAPER
+# DOMAIN RESOLVER + WEBSITE & FACEBOOK DEEP SCRAPER
 # ==========================================
 def resolve_domain_smart(biz_name: str):
     clean = re.sub(r"\b(inc|llc|corp|corporation|ltd|limited|co|company|group|services|the|and|of|pllc|pc|lp)\b", "", biz_name.lower())
@@ -745,14 +738,12 @@ if search_clicked and query.strip():
         reg_res = f_reg.result()
         serp_res = f_serp.result()
 
-    # Prioritize records that already have a confirmed website first so social/email hit rate is highest
     all_records = list({**serp_res, **osm_res, **cc_res, **reg_res}.values())
     with_site = [r for r in all_records if r.get("Website")]
     without_site = [r for r in all_records if not r.get("Website")]
     ordered_records = with_site + without_site
 
-    # Scan up to 1,500 candidates in parallel when social-only filter is active
-    scan_cap = min(len(ordered_records), max(max_leads, 1500) if require_social else max_leads)
+    scan_cap = min(len(ordered_records), max(max_leads, 1800) if require_social else max_leads)
     target_list = ordered_records[:scan_cap]
 
     if not target_list:
@@ -795,11 +786,21 @@ if search_clicked and query.strip():
         status_line.success(f"✅ **Max-Volume Search Complete in {elapsed:.1f} seconds!** Scanned **{len(enriched):,}** live USA businesses.")
 
 # ==========================================
-# RESULTS DISPLAY
+# RESULTS DISPLAY (STRICTLY DEDUPLICATED BY DOMAIN/COMPANY)
 # ==========================================
 if not st.session_state.leads_df.empty:
     raw_df = st.session_state.leads_df
     df = raw_df.copy()
+
+    # Deduplicate by root domain (or business name if no website) so multiple pages from the same site never repeat
+    def get_dedup_key(row):
+        site = str(row["Website"]).strip().lower()
+        if site and site != "not listed" and site.startswith("http"):
+            return urlparse(site).netloc.replace("www.", "")
+        return re.sub(r"\W+", "", str(row["Business Name"]).lower())
+
+    df["_dedup_key"] = df.apply(get_dedup_key, axis=1)
+    df = df.drop_duplicates(subset=["_dedup_key"], keep="first").drop(columns=["_dedup_key"])
 
     if require_social:
         df = df[df["Has Social"] == True]
@@ -809,7 +810,7 @@ if not st.session_state.leads_df.empty:
     df = df.head(max_leads)
 
     m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("Matching Businesses", f"{len(df):,}")
+    m1.metric("Unique Businesses", f"{len(df):,}")
     m2.metric("With Social Profiles", f"{len(df[df['Has Social'] == True]):,}")
     m3.metric("With Phone Numbers", f"{len(df[df['Phone Number'] != 'Not Found']):,}")
     m4.metric("With Public Emails", f"{len(df[df['Public Email'] != 'Not Found']):,}")
@@ -830,9 +831,9 @@ if not st.session_state.leads_df.empty:
 
         csv_data = df[display_cols].to_csv(index=False).encode("utf-8")
         st.download_button(
-            label=f"📥 Download Verified USA Leads CSV ({len(df):,} Businesses)",
+            label=f"📥 Download Unique Verified USA Leads CSV ({len(df):,} Businesses)",
             data=csv_data,
-            file_name="the_home_of_data_usa_max_leads.csv",
+            file_name="the_home_of_data_usa_unique_leads.csv",
             mime="text/csv"
         )
 
