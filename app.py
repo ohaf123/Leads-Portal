@@ -98,7 +98,7 @@ st.markdown("""
         padding: 1.5rem;
         margin-top: 0.8rem;
         color: #e2e8f0;
-        line-height: 1.7;
+        line-height: 1.8;
     }
     .inspect-header {
         font-size: 1.35rem;
