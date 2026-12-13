@@ -75,7 +75,6 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
         progress_bar = st.progress(0)
         status_text = st.empty()
 
-        # Step 1: Discover Real Local Businesses
         for idx, city in enumerate(target_cities):
             status_text.text(f"🔍 Scanning {city} for '{industry}' ({idx+1}/{len(target_cities)})...")
             queries = [
@@ -118,8 +117,7 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
 
             def scrape_site(item):
                 domain, info = item
-                raw_name = info['name']
-                name = raw_name
+                name = info['name']
                 website = info['website']
                 city_tag = info['city']
                 snippet = info['snippet']
@@ -127,14 +125,12 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
                 emails, phones = set(), set()
                 linkedin, insta, fb, threads, team_page = 'N/A', 'N/A', 'N/A', 'N/A', 'N/A'
 
-                # Extract any emails/phones already visible in search snippet
                 for em in re.findall(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', snippet):
                     if is_valid_email(em):
                         emails.add(em.lower())
                 for ph in re.findall(r'(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}', snippet):
                     phones.add(ph.strip())
 
-                # Crawl Website + Contact/About Pages
                 pages_to_check = [website]
                 try:
                     res = requests.get(website, headers=headers, timeout=7)
@@ -178,3 +174,5 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
                                 text = p_res.text
                                 for em in re.findall(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', text):
                                     if is_valid_email(em):
+                                        emails.add(em.lower())
+                                for ph in re.findall(r'(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}', text):
