@@ -1,5 +1,5 @@
 import streamlit as st
-import re, requests, pandas as pd
+import re, time, requests, pandas as pd
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin, urlparse
 from ddgs import DDGS
@@ -13,11 +13,11 @@ query_input = st.text_input("Search Bar", label_visibility="collapsed", placehol
 c1, c2, c3 = st.columns(3)
 only_verified = c1.checkbox("Hide empty rows (require Phone, Email, or Socials)", value=True)
 hunt_owners = c2.checkbox("Deep-Hunt Owner / Founder / CEO", value=True)
-scan_limit = c3.slider("Max businesses to scan", 10, 60, 30)
+scan_limit = c3.slider("Max businesses to scan", 10, 80, 45)
 
 REGIONS = {
-    'usa': ['New York NY', 'Los Angeles CA', 'Chicago IL', 'Houston TX'], 'united states': ['New York NY', 'Los Angeles CA', 'Houston TX', 'Miami FL'],
-    'texas': ['Houston TX', 'Dallas TX', 'Austin TX', 'San Antonio TX'], 'california': ['Los Angeles CA', 'San Francisco CA', 'San Diego CA', 'Sacramento CA'],
+    'usa': ['New York NY', 'Los Angeles CA', 'Chicago IL', 'Houston TX', 'Miami FL'], 'united states': ['New York NY', 'Los Angeles CA', 'Houston TX', 'Miami FL'],
+    'texas': ['Houston TX', 'Dallas TX', 'Austin TX', 'San Antonio TX', 'Fort Worth TX'], 'california': ['Los Angeles CA', 'San Francisco CA', 'San Diego CA', 'Sacramento CA', 'San Jose CA'],
     'florida': ['Miami FL', 'Orlando FL', 'Tampa FL', 'Jacksonville FL'], 'new york': ['New York NY', 'Brooklyn NY', 'Buffalo NY'],
     'uk': ['London UK', 'Manchester UK', 'Birmingham UK', 'Leeds UK'], 'united kingdom': ['London UK', 'Manchester UK', 'Birmingham UK'],
     'pakistan': ['Islamabad Pakistan', 'Lahore Pakistan', 'Karachi Pakistan', 'Rawalpindi Pakistan'], 'uae': ['Dubai UAE', 'Abu Dhabi UAE', 'Sharjah UAE'],
@@ -36,8 +36,7 @@ EXEC_RE = re.compile(r'([A-Z][a-z]+(?:\s[A-Z][a-z]+){1,2})\s*[-–|,:]\s*(?:Foun
 def extract_contacts(text, emails, phones):
     for em in EMAIL_RE.findall(text):
         e = em.lower().strip()
-        if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry', 'example.com', 'wixpress', 'domain.com', 'noreply', 'no-reply', 'doe@']):
-            if not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])): emails.add(e)
+        if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry', 'example.com', 'wixpress', 'domain.com', 'noreply', 'no-reply', 'doe@']) and not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])): emails.add(e)
     for ph in PHONE_RE.findall(text):
         p = ph.strip(); d = re.sub(r'\D', '', p)
         if '.' not in p and not re.match(r'^20\d{2}-\d{2}-\d{2}', p) and len(set(d)) > 3 and not any(f in d for f in ['1234567', '0000000', '9999999', '55501']): phones.add(p)
@@ -57,14 +56,16 @@ if st.button("🔎 Search Universal Data", type="primary", use_container_width=T
         sub_qs, note = expand_queries(query_input)
         for idx, sq in enumerate(sub_qs):
             status.info(f"🌐 {note or 'Scanning global web'} ({idx+1}/{len(sub_qs)}): **{sq}**...")
-            try:
-                with DDGS() as ddgs:
-                    for r in ddgs.text(f"{sq} contact", max_results=max(15, (scan_limit // len(sub_qs)) + 10)):
-                        href, title = r.get('href', ''), r.get('title', '').split('|')[0].split('-')[0].strip()
-                        dom = urlparse(href).netloc.lower().replace('www.', '')
-                        if href.startswith('http') and dom and not any(b in dom for b in BLOCKED) and dom not in found:
-                            found[dom] = {'name': title, 'url': f"{urlparse(href).scheme}://{urlparse(href).netloc}", 'snip': r.get('body', '')}
-            except Exception: pass
+            for suffix in ["", "email phone"]:
+                try:
+                    with DDGS() as ddgs:
+                        for r in ddgs.text(f"{sq} {suffix}".strip(), max_results=25):
+                            href, title = r.get('href', ''), r.get('title', '').split('|')[0].split('-')[0].strip()
+                            dom = urlparse(href).netloc.lower().replace('www.', '')
+                            if href.startswith('http') and dom and not any(b in dom for b in BLOCKED) and dom not in found:
+                                found[dom] = {'name': title, 'url': f"{urlparse(href).scheme}://{urlparse(href).netloc}", 'snip': r.get('body', '')}
+                    time.sleep(0.3)
+                except Exception: pass
             if len(found) >= scan_limit: break
         items = list(found.values())[:scan_limit]
         if not items: status.empty(); st.error("Search engine rate-limited—wait 10 seconds and click Search again!")
