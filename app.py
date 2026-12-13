@@ -8,15 +8,17 @@ from concurrent.futures import ThreadPoolExecutor
 
 st.set_page_config(page_title="Global B2B Lead Portal", page_icon="🌍", layout="wide")
 st.title("🌍 Worldwide B2B Deep Lead Portal")
-st.markdown("Extract live business data, full emails, social profiles, and leadership details across **any industry and location** worldwide.")
+st.markdown("Extract verified business contacts, emails, social profiles, and decision-makers across **any industry and location** worldwide.")
 
 c1, c2 = st.columns(2)
 location_input = c1.text_input("📍 Location (City, State, Country)", placeholder="e.g., Houston TX, Texas, London UK, Islamabad")
-industry = c2.text_input("🏢 Industry / Taxonomy", placeholder="e.g., home care agency, dentist, marketing agency, software house")
+industry = c2.text_input("🏢 Specific Industry / Niche", placeholder="e.g., home care agency, dental clinic, digital marketing agency, software house")
 
-with st.expander("⚙️ Advanced Search Options"):
-    find_founders = st.checkbox("Deep Search: Hunt Founder/CEO + Missing Socials via Web Search", value=True)
-    max_per_city = st.slider("Max results per city scan", 20, 60, 35)
+with st.expander("⚙️ Search & Quality Filters", expanded=True):
+    col_a, col_b, col_c = st.columns(3)
+    hide_empty = col_a.checkbox("Only show leads with Email, Phone, or Socials", value=True)
+    find_founders = col_b.checkbox("Deep Hunt: Founder/CEO + Missing Socials", value=True)
+    max_per_city = col_c.slider("Search depth per city", 20, 60, 35)
 
 STATE_CITIES = {
     'texas': ['Houston TX', 'San Antonio TX', 'Dallas TX', 'Austin TX', 'Fort Worth TX', 'El Paso TX', 'Arlington TX', 'Plano TX'],
@@ -35,25 +37,27 @@ BLOCKED = [
     'google.com', 'merriam-webster.com', 'dictionary.com', 'amazon.com', 'apple.com', 'microsoft.com',
     'bing.com', 'yahoo.com', 'pinterest.com', 'medium.com', 'quora.com', 'homes.com', 'homedepot.com',
     'realtor.com', 'zillow.com', 'trulia.com', 'redfin.com', 'apartments.com', 'lowes.com', 'walmart.com',
+    'ebay.com', 'etsy.com', 'espn.com', 'si.com', 'athome.com', 'cnn.com', 'bbc.com', 'nytimes.com',
     'crunchbase.com', 'dnb.com', 'zoominfo.com', 'apollo.io', 'manta.com', 'chamberofcommerce.com'
 ]
 
 EMAIL_RE = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}')
-PHONE_RE = re.compile(r'\+?\d[\d\s().-]{7,16}\d')
+PHONE_RE = re.compile(r'(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}|\+\d{1,3}[-.\s]?\d{2,4}[-.\s]?\d{3,4}[-.\s]?\d{3,4}')
 
 def extract_contacts(text, emails, phones):
     for em in EMAIL_RE.findall(text):
         e = em.lower().strip()
-        if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry.io', 'example.com', 'wixpress.com', 'domain.com', 'email.com']):
+        if not e.endswith(('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.js', '.css', '.woff')) and not any(b in e for b in ['sentry.io', 'example.com', 'wixpress.com', 'domain.com', 'email.com', 'noreply', 'no-reply']):
             if not (len(e.split('@')[0]) > 25 and re.fullmatch(r'[0-9a-f]+', e.split('@')[0])):
                 emails.add(e)
     for ph in PHONE_RE.findall(text):
-        if 10 <= len(re.sub(r'\D', '', ph)) <= 13:
-            phones.add(ph.strip())
+        clean_p = ph.strip()
+        if '.' not in clean_p and not re.match(r'^20\d{2}-\d{2}-\d{2}', clean_p):
+            phones.add(clean_p)
 
 if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width=True):
     if not location_input.strip() or not industry.strip():
-        st.warning("Please enter both a Location and an Industry!")
+        st.warning("Please enter both a Location and a Specific Industry!")
     else:
         loc_low = location_input.strip().lower()
         cities = STATE_CITIES.get(loc_low, [c.strip() for c in location_input.split(',') if c.strip()] if ',' in location_input else [location_input.strip()])
@@ -62,8 +66,8 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
 
         sites, bar, status = {}, st.progress(0), st.empty()
         for i, city in enumerate(cities):
-            status.text(f"🔍 Scanning {city} for '{industry}' ({i+1}/{len(cities)})...")
-            for pat in ['"{ind}" "{c}" "contact"', '"{ind}" "{c}" "@"', '"{ind}" "{c}" "about us"']:
+            status.text(f"🔍 Hunting '{industry}' businesses in {city} ({i+1}/{len(cities)})...")
+            for pat in ['"{ind}" "{c}" "contact us"', '"{ind}" "{c}" "about us"', '"{ind}" "{c}" "services"']:
                 try:
                     with DDGS() as ddgs:
                         for r in ddgs.text(pat.format(ind=industry.strip(), c=city), max_results=max_per_city):
@@ -77,9 +81,9 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
             bar.progress((i + 1) / (len(cities) * 2))
 
         if not sites:
-            st.error("No businesses found. Check spelling and try a clear industry (e.g., 'home care agency', 'dentist').")
+            st.error("No businesses found. Check spelling and use a specific 2-3 word industry (e.g., 'home care agency', 'dental clinic').")
         else:
-            status.text(f"⚡ Deep-scraping {len(sites)} websites + social profiles...")
+            status.text(f"⚡ Extracting emails, phones, socials & leadership from {len(sites)} websites...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
 
             def scrape(item):
@@ -102,7 +106,7 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
                             if h.lower().startswith('mailto:'):
                                 extract_contacts(h.split(':', 1)[1].split('?')[0], emails, phones)
                             elif h.lower().startswith('tel:'):
-                                phones.add(h.split(':', 1)[1].strip())
+                                extract_contacts(h.split(':', 1)[1], emails, phones)
                             full = urljoin(url, h)
                             low = full.lower()
                             if any(k in low for k in ['contact', 'about', 'team']) and len(pages) < 3 and dom in low and full not in pages:
@@ -145,6 +149,4 @@ if st.button("🚀 Extract Worldwide Leads", type="primary", use_container_width
             bar.progress(1.0)
             status.empty()
             df = pd.DataFrame(results)
-            st.success(f"🎉 Extracted {len(df)} unique enriched businesses!")
-            st.dataframe(df, use_container_width=True)
-            st.download_button("📥 Download Complete CSV Spreadsheet", df.to_csv(index=False).encode('utf-8'), f"{location_input}_{industry}_leads.csv".replace(" ", "_"), "text/csv", type="primary")
+            if hide_empty and not df.empty:
