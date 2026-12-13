@@ -19,6 +19,115 @@ st.set_page_config(
 )
 
 # ==========================================
+# MULTI-USER ACCESS CREDENTIALS & DEFAULT SHEET WEBHOOK
+# ==========================================
+DEFAULT_USERS = {
+    "admin": "homeofdata2026",
+    "osama": "Osama@2026",
+    "team1": "Leads@2026"
+}
+
+DEFAULT_GSHEET_WEBHOOK = ""
+
+USERS_DB = {
+    k.strip().lower(): str(v)
+    for k, v in (dict(st.secrets["users"]) if (hasattr(st, "secrets") and "users" in st.secrets) else DEFAULT_USERS).items()
+}
+
+SECRET_WEBHOOK = st.secrets.get("GSHEET_WEBHOOK_URL", DEFAULT_GSHEET_WEBHOOK) if hasattr(st, "secrets") else DEFAULT_GSHEET_WEBHOOK
+
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
+if "current_user" not in st.session_state:
+    st.session_state.current_user = ""
+if "gsheet_webhook" not in st.session_state:
+    st.session_state.gsheet_webhook = SECRET_WEBHOOK
+if "last_sync_summary" not in st.session_state:
+    st.session_state.last_sync_summary = None
+
+def render_login_screen():
+    st.markdown("<br><br>", unsafe_allow_html=True)
+    _, center_col, _ = st.columns([1.2, 1.4, 1.2])
+    with center_col:
+        st.markdown("## 🇺🇸 The Home of Data")
+        st.caption("Authorized B2B Lead Intelligence Portal — Please sign in to continue.")
+        with st.form("login_form", clear_on_submit=False):
+            username_input = st.text_input("Username", placeholder="Enter your username")
+            password_input = st.text_input("Password", type="password", placeholder="Enter your password")
+            submitted = st.form_submit_button("🔐 Sign In", type="primary", use_container_width=True)
+
+            if submitted:
+                user_clean = username_input.strip().lower()
+                if user_clean in USERS_DB and USERS_DB[user_clean] == password_input:
+                    st.session_state.authenticated = True
+                    st.session_state.current_user = user_clean
+                    st.rerun()
+                else:
+                    st.error("Invalid username or password. Please try again.")
+
+if not st.session_state.authenticated:
+    render_login_screen()
+    st.stop()
+
+# ==========================================
+# GOOGLE SHEETS MASTER DATABASE AUTO-SYNC
+# ==========================================
+APPS_SCRIPT_CODE = """function doPost(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var payload = JSON.parse(e.postData.contents);
+  var leads = payload.leads || [];
+  var headers = ["Timestamp", "Added By", "Search Query", "Business Name", "Location", "Website", "Phone Number", "Alt Phone", "Public Email", "LinkedIn", "Facebook", "Instagram", "Threads"];
+  if (sheet.getLastRow() === 0) { sheet.appendRow(headers); }
+  var lastRow = sheet.getLastRow();
+  var existingKeys = {};
+  if (lastRow > 1) {
+    var existingData = sheet.getRange(2, 4, lastRow - 1, 3).getValues();
+    for (var i = 0; i < existingData.length; i++) {
+      var k = (String(existingData[i][2]) || String(existingData[i][0])).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+      if (k && k !== "not listed") existingKeys[k] = true;
+    }
+  }
+  var added = 0;
+  var now = new Date().toISOString();
+  for (var j = 0; j < leads.length; j++) {
+    var r = leads[j];
+    var key = (String(r["Website"]) || String(r["Business Name"])).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+    if (key && !existingKeys[key]) {
+      sheet.appendRow([now, payload.user || "", payload.query || "", r["Business Name"], r["Location"], r["Website"], r["Phone Number"], r["Alt Phone"], r["Public Email"], r["LinkedIn"], r["Facebook"], r["Instagram"], r["Threads"]]);
+      existingKeys[key] = true;
+      added++;
+    }
+  }
+  return ContentService.createTextOutput(JSON.stringify({status: "ok", added: added, total_sent: leads.length})).setMimeType(ContentService.MimeType.JSON);
+}"""
+
+def sync_leads_to_google_sheets(df_to_sync: pd.DataFrame, query_text: str, user_name: str):
+    webhook_url = st.session_state.gsheet_webhook.strip()
+    if not webhook_url or df_to_sync.empty:
+        return None
+    try:
+        records = df_to_sync.to_dict(orient="records")
+        payload = {
+            "user": user_name,
+            "query": query_text,
+            "leads": records
+        }
+        resp = requests.post(webhook_url, json=payload, timeout=15)
+        if resp.status_code == 200:
+            try:
+                res_json = resp.json()
+                return {
+                    "ok": True,
+                    "added": res_json.get("added", len(records)),
+                    "total_sent": res_json.get("total_sent", len(records))
+                }
+            except Exception:
+                return {"ok": True, "added": len(records), "total_sent": len(records)}
+        return {"ok": False, "error": f"HTTP {resp.status_code}"}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+# ==========================================
 # USA STATES & EXPANDED COMMERCIAL HUBS
 # ==========================================
 US_STATES = {
@@ -543,7 +652,7 @@ def deep_enrich_business(lead: dict):
                 socials = extract_socials(resp.text, soup, socials)
 
                 if lead["Business Name"].lower() in base_url.lower() and soup.title and soup.title.string:
-                    real_t = re.split(r"\s[|\-\–\—\:]\s", soup.title.string.strip())[0].strip()
+                    real_t = re.split(r"\s[\|\-\–\—\:]\s", soup.title.string.strip())[0].strip()
                     if 2 <= len(real_t) <= 65:
                         lead["Business Name"] = real_t
 
@@ -609,11 +718,56 @@ def deep_enrich_business(lead: dict):
     }
 
 # ==========================================
-# MAIN UI: HIGH-VOLUME USA BUSINESS SEARCH ENGINE (CLEAN FULL-WIDTH LAYOUT)
+# SIDEBAR: GOOGLE SHEETS MASTER DATABASE & LOGOUT
 # ==========================================
-st.title("🇺🇸 The Home of Data")
-st.caption("High-Volume USA Business Search Engine — Live Websites, Emails, Phone Numbers & Verified Social Profiles")
+with st.sidebar:
+    st.markdown(f"**👤 Signed in as:** `{st.session_state.current_user}`")
+    if st.button("🚪 Logout", key="sidebar_logout_btn", use_container_width=True):
+        st.session_state.authenticated = False
+        st.session_state.current_user = ""
+        st.session_state.leads_df = pd.DataFrame()
+        st.rerun()
 
+    st.divider()
+    st.subheader("🗄️ Google Sheets Master DB")
+    st.session_state.gsheet_webhook = st.text_input(
+        "Apps Script Web App URL",
+        value=st.session_state.gsheet_webhook,
+        type="password",
+        placeholder="https://script.google.com/macros/s/.../exec",
+        help="Every completed search automatically pushes unique leads to your Master Google Sheet."
+    )
+
+    with st.expander("📋 60-Second Sheet Setup Guide"):
+        st.markdown(
+            "1. Open a new **Google Sheet** → click **Extensions → Apps Script**.\n"
+            "2. Delete existing code, paste the script below, and click **Save**:"
+        )
+        st.code(APPS_SCRIPT_CODE, language="javascript")
+        st.markdown(
+            "3. Click **Deploy → New deployment → Web app**.\n"
+            "4. Set **Execute as:** `Me` and **Who has access:** `Anyone`.\n"
+            "5. Click **Deploy**, authorize permissions, copy the **Web App URL**, and paste it above (or save as `GSHEET_WEBHOOK_URL` in Streamlit Secrets)."
+        )
+
+# ==========================================
+# HEADER BAR WITH TOP-RIGHT LOGOUT BUTTON
+# ==========================================
+title_col, logout_col = st.columns([6, 1])
+with title_col:
+    st.title("🇺🇸 The Home of Data")
+    st.caption("High-Volume USA Business Search Engine — Live Websites, Emails, Phone Numbers & Verified Social Profiles")
+with logout_col:
+    st.markdown("<div style='height: 18px;'></div>", unsafe_allow_html=True)
+    if st.button("🚪 Logout", key="top_logout_btn", use_container_width=True):
+        st.session_state.authenticated = False
+        st.session_state.current_user = ""
+        st.session_state.leads_df = pd.DataFrame()
+        st.rerun()
+
+# ==========================================
+# MAIN UI: HIGH-VOLUME USA BUSINESS SEARCH ENGINE
+# ==========================================
 with st.container():
     col1, col2 = st.columns([4.2, 1.3])
     with col1:
@@ -644,6 +798,7 @@ if "leads_df" not in st.session_state:
 
 if search_clicked and query.strip():
     start_time = time.time()
+    st.session_state.last_sync_summary = None
     niche, hubs, region_label, state_code = parse_usa_query(query)
 
     status_line = st.empty()
@@ -703,7 +858,33 @@ if search_clicked and query.strip():
                         )
 
         elapsed = time.time() - start_time
-        st.session_state.leads_df = pd.DataFrame(enriched)
+        raw_result_df = pd.DataFrame(enriched)
+        st.session_state.leads_df = raw_result_df
+
+        sync_df = raw_result_df.copy()
+        sync_df["_dedup"] = sync_df.apply(
+            lambda r: urlparse(str(r["Website"]).strip().lower()).netloc.replace("www.", "")
+            if (str(r["Website"]).strip().lower().startswith("http"))
+            else re.sub(r"\W+", "", str(r["Business Name"]).lower()),
+            axis=1
+        )
+        sync_df = sync_df.drop_duplicates(subset=["_dedup"], keep="first").drop(columns=["_dedup"])
+        if require_social:
+            sync_df = sync_df[sync_df["Has Social"] == True]
+        if require_contact:
+            sync_df = sync_df[(sync_df["Phone Number"] != "Not Found") | (sync_df["Public Email"] != "Not Found")]
+        sync_df = sync_df.head(max_leads)
+
+        export_cols = [
+            "Business Name", "Location", "Website", "Phone Number", "Alt Phone",
+            "Public Email", "LinkedIn", "Facebook", "Instagram", "Threads"
+        ]
+        if st.session_state.gsheet_webhook.strip() and not sync_df.empty:
+            status_line.markdown("☁️ **Auto-Syncing unique verified leads to your Google Sheets Master Database...**")
+            st.session_state.last_sync_summary = sync_leads_to_google_sheets(
+                sync_df[export_cols], query.strip(), st.session_state.current_user
+            )
+
         progress_bar.empty()
         live_preview.empty()
         status_line.success(f"✅ **Max-Volume Search Complete in {elapsed:.1f} seconds!** Scanned **{len(enriched):,}** live USA businesses.")
@@ -711,6 +892,13 @@ if search_clicked and query.strip():
 # ==========================================
 # RESULTS DISPLAY (STRICTLY DEDUPLICATED BY DOMAIN/COMPANY)
 # ==========================================
+if st.session_state.last_sync_summary:
+    sync_info = st.session_state.last_sync_summary
+    if sync_info.get("ok"):
+        st.success(f"☁️ **Google Sheets Auto-Sync Complete:** Added **{sync_info['added']:,} new unique leads** (out of {sync_info['total_sent']:,} scanned) to your Master Database.")
+    else:
+        st.warning(f"⚠️ Google Sheets Auto-Sync could not complete ({sync_info.get('error')}). Check your Apps Script Web App URL in the sidebar.")
+
 if not st.session_state.leads_df.empty:
     raw_df = st.session_state.leads_df
     df = raw_df.copy()
@@ -751,13 +939,26 @@ if not st.session_state.leads_df.empty:
             "Public Email", "LinkedIn", "Facebook", "Instagram", "Threads"
         ]
 
-        csv_data = df[display_cols].to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label=f"📥 Download Unique Verified USA Leads CSV ({len(df):,} Businesses)",
-            data=csv_data,
-            file_name="the_home_of_data_usa_unique_leads.csv",
-            mime="text/csv"
-        )
+        action_c1, action_c2 = st.columns([2, 2])
+        with action_c1:
+            csv_data = df[display_cols].to_csv(index=False).encode("utf-8")
+            st.download_button(
+                label=f"📥 Download Unique Verified USA Leads CSV ({len(df):,} Businesses)",
+                data=csv_data,
+                file_name="the_home_of_data_usa_unique_leads.csv",
+                mime="text/csv",
+                use_container_width=True
+            )
+        with action_c2:
+            if st.button("☁️ Sync Filtered Results to Google Sheets Now", use_container_width=True):
+                if not st.session_state.gsheet_webhook.strip():
+                    st.error("Open the sidebar (`>`) and paste your Google Apps Script Web App URL first.")
+                else:
+                    manual_res = sync_leads_to_google_sheets(df[display_cols], query.strip(), st.session_state.current_user)
+                    if manual_res and manual_res.get("ok"):
+                        st.success(f"☁️ Synced **{manual_res['added']:,} new unique leads** to Google Sheets!")
+                    else:
+                        st.error(f"Sync failed: {manual_res.get('error') if manual_res else 'Unknown error'}")
 
         st.dataframe(
             df[display_cols],
