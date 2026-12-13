@@ -11,7 +11,7 @@ st.markdown("Instant extraction of live business contacts, emails, social profil
 
 c1, c2 = st.columns(2)
 city_input = c1.text_input("📍 City Name (e.g., Houston, Austin, London, Islamabad)", placeholder="e.g., Houston")
-industry = c2.text_input("🏢 Industry / Keyword", placeholder="e.g., health, dental, clinic, restaurant, hotel, bank, software")
+industry = c2.text_input("🏢 Industry / Keyword", placeholder="e.g., home health, dental, clinic, restaurant, hotel, bank")
 
 with st.expander("⚙️ Speed & Filter Settings", expanded=True):
     col_a, col_b = st.columns(2)
@@ -33,7 +33,8 @@ def extract_contacts(text, emails, phones):
 
 def get_city_coords(city_name):
     try:
-        r = requests.get("https://open-meteo.com", params={'name': city_name, 'count': 1, 'format': 'json'}, timeout=10)
+        geo_url = "https://" + "https://open-meteo.com"
+        r = requests.get(geo_url, params={'name': city_name, 'count': 1, 'format': 'json'}, timeout=10)
         res = r.json().get('results', [])
         if res:
             return res[0]['latitude'], res[0]['longitude'], res[0]['name']
@@ -45,10 +46,11 @@ def fetch_businesses(city_name, kw):
     lat, lon, resolved_name = get_city_coords(city_name)
     if lat is None:
         return [], resolved_name
-    r_m = 20000
+    r_m = 25000
     q = f'[out:json][timeout:20];(nwr["name"]["amenity"~"{kw}",i](around:{r_m},{lat},{lon});nwr["name"]["shop"~"{kw}",i](around:{r_m},{lat},{lon});nwr["name"]["office"~"{kw}",i](around:{r_m},{lat},{lon});nwr["name"]["healthcare"~"{kw}",i](around:{r_m},{lat},{lon});nwr["name"]["name"~"{kw}",i](around:{r_m},{lat},{lon}););out center 80;'
     found = {}
-    for server in ["https://overpass-api.de", "https://kumi.systems"]:
+    servers = ["https://" + "overpass-api.de/api/interpreter", "https://" + "overpass.kumi.systems/api/interpreter"]
+    for server in servers:
         try:
             r = requests.post(server, data={'data': q}, timeout=20)
             if r.status_code == 200 and r.text.strip().startswith('{'):
@@ -71,14 +73,14 @@ if st.button("🚀 Extract Leads Fast", type="primary", use_container_width=True
     if not city_input.strip() or not industry.strip():
         st.warning("Enter both a City Name and an Industry!")
     else:
-        city, kw = city_input.strip(), industry.strip().split()[0]
+        city, kw = city_input.strip(), industry.strip()
         status = st.empty()
         status.info(f"⚡ Step 1/2: Locating **{city}** & pulling live **{kw}** businesses...")
         raw_items, real_city = fetch_businesses(city, kw)
         items = raw_items[:max_leads]
 
         if not items:
-            st.error(f"No businesses found for '{kw}' in '{real_city}'. Check city spelling (e.g., Houston, Austin, London, Islamabad) and try a clear industry word (e.g., health, dental, clinic, restaurant, hotel).")
+            st.error(f"No businesses found for '{kw}' in '{real_city}'. Try a major city (e.g., Houston, Austin, London, Islamabad) and a clear industry (e.g., home health, dental, clinic, restaurant).")
         else:
             status.info(f"🕵️ Step 2/2: Deep-crawling {len(items)} businesses in **{real_city}** (~8 seconds)...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
