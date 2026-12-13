@@ -14,7 +14,8 @@ import time
 st.set_page_config(
     page_title="The Home of Data | High-Volume USA B2B Search & Social Intelligence",
     page_icon="🇺🇸",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="collapsed"
 )
 
 # ==========================================
@@ -360,58 +361,6 @@ def source_us_registry(niche: str, hubs: list, state_code: str):
             leads.update(fut.result())
     return leads
 
-def source_serper_google(niche: str, hubs: list, api_key: str):
-    leads = {}
-    if not api_key.strip():
-        return leads
-
-    def fetch_places(hub):
-        local = {}
-        try:
-            r = requests.post(
-                "https://google.serper.dev/places",
-                headers={"X-API-KEY": api_key.strip(), "Content-Type": "application/json"},
-                json={"q": f"{niche} in {hub}", "num": 40},
-                timeout=5
-            )
-            if r.status_code == 200:
-                for p in r.json().get("places", []):
-                    title = p.get("title", "").strip()
-                    site = p.get("website", "").strip()
-                    phone = p.get("phoneNumber", "").strip()
-                    addr = p.get("address", hub).strip()
-                    if not title:
-                        continue
-                    clean_site = ""
-                    if site:
-                        pw = urlparse(site if site.startswith("http") else "https://" + site)
-                        dom = pw.netloc.lower().replace("www.", "")
-                        if any(b in dom for b in NON_BUSINESS_DOMAINS):
-                            continue
-                        clean_site = f"{pw.scheme}://{pw.netloc}"
-                        key = dom
-                    else:
-                        key = f"gmaps_{re.sub(r'[^a-z0-9]', '', title.lower())}_{hub}"
-                    local[key] = {
-                        "Business Name": title,
-                        "Location": addr,
-                        "Website": clean_site,
-                        "Seed Phone": phone,
-                        "Seed Email": "",
-                        "Seed Facebook": "",
-                        "Seed Instagram": "",
-                        "Seed LinkedIn": "",
-                        "Source": "Google Maps + Live Website"
-                    }
-        except Exception:
-            pass
-        return local
-
-    with ThreadPoolExecutor(max_workers=12) as ex:
-        for fut in as_completed([ex.submit(fetch_places, h) for h in hubs[:20]]):
-            leads.update(fut.result())
-    return leads
-
 # ==========================================
 # DOMAIN RESOLVER + WEBSITE & FACEBOOK DEEP SCRAPER
 # ==========================================
@@ -664,27 +613,7 @@ def deep_enrich_business(lead: dict):
     }
 
 # ==========================================
-# SIDEBAR: DATA SOURCES & VOLUME CONTROLS
-# ==========================================
-with st.sidebar:
-    st.header("🇺🇸 Max-Volume USA Engine")
-    st.markdown(
-        "**Active High-Capacity Sources:**\n"
-        "- ✅ **Live Website Deep Scraper** (80 Parallel Workers)\n"
-        "- ✅ **Facebook About-Section Extractor**\n"
-        "- ✅ **OpenStreetMap Live Directory** (Up to 25 Hubs, 30km radius)\n"
-        "- ✅ **2026 Common Crawl Web Index** (Multi-Pattern up to 500/query)\n"
-        "- ✅ **US Public Registries** (State + Top 10 City Slicing)"
-    )
-    st.divider()
-    serper_key = st.text_input(
-        "Optional: Free Serper.dev Google Maps Key",
-        type="password",
-        help="Add a free key from serper.dev (2,500 free searches) to also pull live Google Maps listings across 20 hubs."
-    )
-
-# ==========================================
-# MAIN UI: HIGH-VOLUME USA BUSINESS SEARCH ENGINE
+# MAIN UI: HIGH-VOLUME USA BUSINESS SEARCH ENGINE (CLEAN FULL-WIDTH LAYOUT)
 # ==========================================
 st.title("🇺🇸 The Home of Data")
 st.caption("High-Volume USA Business Search Engine — Live Websites, Emails, Phone Numbers & Verified Social Profiles")
@@ -727,18 +656,16 @@ if search_clicked and query.strip():
 
     status_line.markdown(f"⚡ **Step 1/2:** Harvesting maximum business records across **{len(hubs)} hubs** & multi-index sources for **{niche}** in **{region_label}**...")
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         f_osm = pool.submit(source_osm_businesses, niche, hubs)
         f_cc = pool.submit(source_common_crawl_usa, niche, hubs)
         f_reg = pool.submit(source_us_registry, niche, hubs, state_code)
-        f_serp = pool.submit(source_serper_google, niche, hubs, serper_key)
 
         osm_res = f_osm.result()
         cc_res = f_cc.result()
         reg_res = f_reg.result()
-        serp_res = f_serp.result()
 
-    all_records = list({**serp_res, **osm_res, **cc_res, **reg_res}.values())
+    all_records = list({**osm_res, **cc_res, **reg_res}.values())
     with_site = [r for r in all_records if r.get("Website")]
     without_site = [r for r in all_records if not r.get("Website")]
     ordered_records = with_site + without_site
@@ -792,7 +719,6 @@ if not st.session_state.leads_df.empty:
     raw_df = st.session_state.leads_df
     df = raw_df.copy()
 
-    # Deduplicate by root domain (or business name if no website) so multiple pages from the same site never repeat
     def get_dedup_key(row):
         site = str(row["Website"]).strip().lower()
         if site and site != "not listed" and site.startswith("http"):
