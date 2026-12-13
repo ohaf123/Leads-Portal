@@ -35,7 +35,7 @@ def universal_discover(raw_query):
     found = {}
     hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
     search_host = "".join(["https://www.", "bing.com", "/search?q="])
-    for offset in range(1, 30, 10)
+    for offset in range(1, 30, 10):
         try:
             q_enc = quote_plus(f"{raw_query} contact email phone")
             r = requests.get(f"{search_host}{q_enc}&first={offset}", headers=hdrs, timeout=10)
