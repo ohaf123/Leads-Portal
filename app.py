@@ -3,23 +3,21 @@ import re, requests
 import pandas as pd
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin, urlparse
-from duckduckgo_search import DDGS
 from concurrent.futures import ThreadPoolExecutor
 
 st.set_page_config(page_title="Global B2B Lead Portal", page_icon="🌍", layout="wide")
 st.title("🌍 Worldwide B2B Deep Lead Portal")
-st.markdown("Fast, live extraction of business contacts, emails, social profiles, and team pages **worldwide**.")
+st.markdown("Instant extraction of live business contacts, emails, social profiles, and leadership pages **worldwide**.")
 
 c1, c2 = st.columns(2)
-location_input = c1.text_input("📍 City or Area (e.g., Houston, Austin, London, Islamabad)", placeholder="e.g., Houston")
-industry = c2.text_input("🏢 Industry / Niche (e.g., home health, dentist, restaurant, software)", placeholder="e.g., home health")
+city_input = c1.text_input("📍 City Name (One city at a time for instant results)", placeholder="e.g., Houston, Austin, Dallas, London, Islamabad")
+industry = c2.text_input("🏢 Industry / Keyword", placeholder="e.g., health, dental, restaurant, clinic, software, hotel, bank")
 
 with st.expander("⚙️ Speed & Filter Settings", expanded=True):
     col_a, col_b = st.columns(2)
     hide_empty = col_a.checkbox("Only show leads with Phone, Email, or Socials", value=True)
-    max_leads = col_b.slider("Max businesses to deep-crawl", 10, 60, 30)
+    max_leads = col_b.slider("Max businesses to deep-crawl", 10, 80, 40)
 
-BLOCKED = ('yelp.com', 'yellowpages.com', 'facebook.com', 'instagram.com', 'linkedin.com', 'twitter.com', 'x.com', 'google.com', 'mapquest.com', 'bbb.org', 'care.com', 'caring.com', 'indeed.com', 'reddit.com', 'wikipedia.org', 'angi.com', 'healthgrades.com', 'zocdoc.com', 'homes.com', 'zillow.com', 'realtor.com', 'amazon.com')
 EMAIL_RE = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}')
 PHONE_RE = re.compile(r'(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}|\+\d{1,3}[-.\s]?\d{2,4}[-.\s]?\d{3,4}[-.\s]?\d{3,4}')
 
@@ -33,48 +31,50 @@ def extract_contacts(text, emails, phones):
         if '.' not in ph and not re.match(r'^20\d{2}-\d{2}-\d{2}', ph.strip()):
             phones.add(ph.strip())
 
-def fetch_osm_businesses(city, kw):
-    q = f'[out:json][timeout:15];area["name"~"{city}",i]->.a;(nwr["name"]["amenity"~"{kw}",i](area.a);nwr["name"]["shop"~"{kw}",i](area.a);nwr["name"]["office"~"{kw}",i](area.a);nwr["name"]["healthcare"~"{kw}",i](area.a);nwr["name"]["name"~"{kw}",i](area.a););out center 50;'
+def get_city_box(city_name):
+    r = requests.get("https://openstreetmap.org", params={'q': city_name, 'format': 'json', 'limit': 1}, headers={'User-Agent': 'GlobalLeadPortal/1.0'}, timeout=10)
+    data = r.json()
+    return data[0]['boundingbox'] if data else None
+
+def fetch_businesses(city_name, kw):
+    bb = get_city_box(city_name)
+    if not bb:
+        return []
+    south, north, west, east = bb[0], bb[1], bb[2], bb[3]
+    q = f'[out:json][timeout:20];(nwr["name"]["amenity"~"{kw}",i]({south},{west},{north},{east});nwr["name"]["shop"~"{kw}",i]({south},{west},{north},{east});nwr["name"]["office"~"{kw}",i]({south},{west},{north},{east});nwr["name"]["healthcare"~"{kw}",i]({south},{west},{north},{east});nwr["name"]["name"~"{kw}",i]({south},{west},{north},{east}););out center 80;'
     found = {}
-    try:
-        r = requests.post("https://overpass-api.de", data={'data': q}, timeout=18)
-        for el in r.json().get('elements', []):
-            t = el.get('tags', {})
-            nm = t.get('name', '').strip()
-            web = (t.get('website') or t.get('contact:website') or '').strip()
-            ph = (t.get('phone') or t.get('contact:phone') or '').strip()
-            if nm and nm not in found:
-                if web and not web.startswith('http'): web = 'http://' + web
-                found[nm] = {'name': nm, 'url': web, 'phone': ph, 'email': t.get('email') or t.get('contact:email') or ''}
-    except Exception:
-        pass
-    return found
+    for server in ["https://overpass-api.de", "https://kumi.systems"]:
+        try:
+            r = requests.post(server, data={'data': q}, timeout=20)
+            if r.status_code == 200:
+                for el in r.json().get('elements', []):
+                    t = el.get('tags', {})
+                    nm = t.get('name', '').strip()
+                    web = (t.get('website') or t.get('contact:website') or t.get('url') or '').strip()
+                    ph = (t.get('phone') or t.get('contact:phone') or '').strip()
+                    em = (t.get('email') or t.get('contact:email') or '').strip()
+                    if nm and nm not in found:
+                        if web and not web.startswith('http'): web = 'http://' + web
+                        found[nm] = {'name': nm, 'url': web, 'phone': ph, 'email': em, 'addr': t.get('addr:street', '')}
+                if found:
+                    break
+        except Exception:
+            continue
+    return list(found.values())
 
 if st.button("🚀 Extract Leads Fast", type="primary", use_container_width=True):
-    if not location_input.strip() or not industry.strip():
-        st.warning("Enter both a City and an Industry!")
+    if not city_input.strip() or not industry.strip():
+        st.warning("Enter both a City Name and an Industry!")
     else:
-        city, kw = location_input.strip(), industry.strip()
+        city, kw = city_input.strip(), industry.strip().split()[0]
         status = st.empty()
-        status.info(f"⚡ Step 1/2: Pulling live businesses for **{kw}** in **{city}**...")
+        status.info(f"⚡ Step 1/2: Locating **{city}** & pulling live **{kw}** businesses...")
+        items = fetch_businesses(city, kw)[:max_leads]
 
-        leads_map = fetch_osm_businesses(city, kw.split()[0])
-        if len(leads_map) < 10:
-            try:
-                with DDGS() as ddgs:
-                    for r in ddgs.text(f'"{kw}" "{city}" contact', max_results=35):
-                        u, title = r.get('href', ''), r.get('title', '').split('|')[0].split('-')[0].strip()
-                        dom = urlparse(u).netloc.lower().replace('www.', '')
-                        if dom and not any(b in dom for b in BLOCKED) and title not in leads_map:
-                            leads_map[title] = {'name': title, 'url': f"{urlparse(u).scheme}://{urlparse(u).netloc}", 'phone': '', 'email': ''}
-            except Exception:
-                pass
-
-        items = list(leads_map.values())[:max_leads]
         if not items:
-            st.error("No businesses found right now—try a single major city name (like `Houston` or `Austin`) and a clear keyword (like `health` or `dental`).")
+            st.error(f"No businesses found for '{kw}' in '{city}'. Try a major city (e.g., Houston, Austin, London, Islamabad) and a core word (e.g., health, dental, clinic, restaurant, hotel).")
         else:
-            status.info(f"🕵️ Step 2/2: Deep-crawling {len(items)} business websites in parallel (takes ~8 seconds)...")
+            status.info(f"🕵️ Step 2/2: Deep-crawling {len(items)} business websites in parallel (~8 seconds)...")
             hdrs = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'}
 
             def enrich(b):
@@ -107,7 +107,7 @@ if st.button("🚀 Extract Leads Fast", type="primary", use_container_width=True
                                 except Exception: pass
                     except Exception:
                         pass
-                return {'Business Name': name, 'City': city, 'Website': url or 'N/A', 'Phone': list(phones)[0] if phones else 'N/A', 'Emails': ', '.join(list(emails)[:3]) if emails else 'N/A', 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / Leadership Page': team}
+                return {'Business Name': name, 'City': city, 'Address': b['addr'] or 'N/A', 'Website': url or 'N/A', 'Phone': list(phones)[0] if phones else 'N/A', 'Emails': ', '.join(list(emails)[:3]) if emails else 'N/A', 'LinkedIn': li, 'Instagram': ig, 'Facebook': fb, 'Threads': th, 'Team / Leadership Page': team}
 
             with ThreadPoolExecutor(max_workers=12) as ex:
                 results = list(ex.map(enrich, items))
