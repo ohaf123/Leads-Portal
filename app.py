@@ -45,7 +45,7 @@ def apply_theme():
 def hero():
     st.markdown(
         '<div class="hunt-hero"><h1>Data Hunter</h1>'
-        '<p>Track down US businesses with their websites, phones, emails and social profiles.</p></div>',
+        '<p>Track down businesses worldwide with their websites, phones, emails and social profiles.</p></div>',
         unsafe_allow_html=True)
 
 def _search_google(text, key):
@@ -576,6 +576,86 @@ def source_us_registry(niche: str, hubs: list, state_code: str):
     return leads
 
 # ==========================================
+# WORLDWIDE SEARCH: ANY BUSINESS TYPE (OpenStreetMap)
+# ==========================================
+CATEGORIES = {
+    "real estate": [("office","estate_agent")], "realtor": [("office","estate_agent")],
+    "restaurant": [("amenity","restaurant")], "cafe": [("amenity","cafe")], "bakery": [("shop","bakery")],
+    "dental": [("amenity","dentist")], "dentist": [("amenity","dentist")], "clinic": [("amenity","clinic")],
+    "pharmacy": [("amenity","pharmacy")], "hospital": [("amenity","hospital")],
+    "lawyer": [("office","lawyer")], "law": [("office","lawyer")], "account": [("office","accountant")],
+    "insurance": [("office","insurance")], "software": [("office","it")], "it": [("office","it")],
+    "roofing": [("craft","roofer")], "plumb": [("craft","plumber")], "electric": [("craft","electrician")],
+    "construction": [("office","construction_company"),("craft","builder")],
+    "salon": [("shop","hairdresser"),("shop","beauty")], "gym": [("leisure","fitness_centre")],
+    "hotel": [("tourism","hotel")], "school": [("amenity","school")], "car dealer": [("shop","car")],
+    "car repair": [("shop","car_repair")], "bank": [("amenity","bank")], "travel": [("shop","travel_agency")],
+}
+
+def find_place(query: str):
+    parts = re.split(r"\b(?:in|near|around)\b", query, maxsplit=1, flags=re.IGNORECASE)
+    if len(parts) != 2 or not parts[1].strip():
+        return None
+    try:
+        hit = requests.get("https://nominatim.openstreetmap.org/search",
+            params={"q": parts[1].strip(), "format": "json", "limit": 1, "addressdetails": 1},
+            headers={"User-Agent": "DataHunter/1.0"}, timeout=10).json()[0]
+    except Exception:
+        return None
+    niche = re.sub(r"\b(busin\w*|compan\w*|agenc\w*|services?|firms?)\b", "", parts[0], flags=re.IGNORECASE)
+    hit["niche"] = " ".join(niche.lower().split())
+    return hit
+
+def source_worldwide(place: dict):
+    niche = place["niche"]
+    tags = [t for k, v in CATEGORIES.items() if re.search(rf"\b{k}" + (r"\b" if len(k) < 4 else ""), niche) for t in v]
+    filters = [f'["{k}"="{v}"]' for k, v in dict.fromkeys(tags)]
+    if not filters:
+        word = re.sub(r"[^\w ]", "", niche).strip()
+        word = re.sub(r"(ies|s)$", "", word)
+        if word:
+            tag = word.replace(" ", "_")
+            filters = [f'["{k}"="{tag}"]' for k in ("shop", "office", "amenity", "craft")]
+            filters.append(f'["name"~"{word}",i]')
+        else:
+            filters = ['["office"]', '["shop"]']
+    base = {"relation": 3600000000, "way": 2400000000}.get(place.get("osm_type"))
+    if base:
+        head, scope = f"area({base + int(place['osm_id'])})->.a;", "(area.a)"
+    else:
+        head, scope = "", f"(around:20000,{place['lat']},{place['lon']})"
+    q = f"[out:json][timeout:60];{head}(" + "".join(f"nwr{f}{scope};" for f in filters) + ");out tags 3000;"
+    for url in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"):
+        try:
+            elements = requests.post(url, data={"data": q}, headers={"User-Agent": "DataHunter/1.0"}, timeout=70).json()["elements"]
+            break
+        except Exception:
+            elements = None
+    if elements is None:
+        st.warning("The free map server is busy. Wait a minute and search again, or try a smaller area.")
+        return {}
+    intl = place.get("address", {}).get("country_code") != "us"
+    leads = {}
+    for el in elements:
+        t = el.get("tags", {})
+        name = t.get("name", "").strip()
+        if not name:
+            continue
+        site = t.get("website") or t.get("contact:website") or ""
+        if site and not site.startswith("http"):
+            site = "https://" + site
+        address = ", ".join(x for x in (t.get("addr:street"), t.get("addr:city"), t.get("addr:state")) if x)
+        key = urlparse(site).netloc.replace("www.", "") or f"world_{el['type']}{el['id']}"
+        leads[key] = {
+            "Business Name": name, "Location": address or place.get("display_name", ""), "Website": site,
+            "Seed Phone": t.get("phone") or t.get("contact:phone") or "",
+            "Seed Email": t.get("email") or t.get("contact:email") or "",
+            "Seed Facebook": t.get("contact:facebook") or "", "Seed Instagram": t.get("contact:instagram") or "",
+            "Seed LinkedIn": t.get("contact:linkedin") or "", "Intl": intl,
+        }
+    return leads
+
+# ==========================================
 # DOMAIN RESOLVER + WEBSITE & FACEBOOK DEEP SCRAPER
 # ==========================================
 def resolve_domain_smart(biz_name: str):
@@ -736,7 +816,7 @@ def scrape_facebook_about_for_email(fb_url: str):
 
 def deep_enrich_business(lead: dict):
     base_url = lead.get("Website", "")
-    if not base_url:
+    if not base_url and not lead.get("Intl"):
         base_url = resolve_domain_smart(lead["Business Name"])
 
     all_text = ""
@@ -801,6 +881,11 @@ def deep_enrich_business(lead: dict):
 
     primary_phone, alt_phone = extract_phones(all_text, all_html, lead.get("Seed Phone", ""))
     emails = extract_emails(all_text, all_html, lead.get("Seed Email", ""))
+    if lead.get("Intl"):
+        tel = re.search(r'href=["\']tel:([+\d][\d\s().-]{6,})', all_html)
+        primary_phone = lead.get("Seed Phone") or (tel.group(1).strip() if tel else "Not Found")
+        primary_phone = re.sub(r"^\+(\d+)", r"(+\1)", primary_phone)  # keeps Google Sheets happy
+        alt_phone = "None"
 
     if emails == "Not Found" and socials["Facebook"]:
         fb_email, fb_phone = scrape_facebook_about_for_email(socials["Facebook"])
@@ -879,8 +964,8 @@ with st.container():
     col1, col2 = st.columns([4.2, 1.3])
     with col1:
         query = st.text_input(
-            "Search USA Businesses",
-            placeholder='Search anything in USA: e.g. "home care in Texas", "roofing companies in Florida", "dental clinics in California"',
+            "Search businesses",
+            placeholder='Type a business and a place: "real estate in Texas", "bakeries in London", "software companies in Lahore"',
             label_visibility="collapsed"
         )
     with col2:
@@ -898,7 +983,7 @@ with c_opt1:
 with c_opt2:
     require_contact = st.checkbox("📞 Prioritize businesses with Phone or Email", value=False)
 
-search_clicked = st.button("🚀 Search & Scrape Maximum USA Data Now", type="primary", use_container_width=True)
+search_clicked = st.button("🚀 Start the hunt", type="primary", use_container_width=True)
 
 if "leads_df" not in st.session_state:
     st.session_state.leads_df = pd.DataFrame()
@@ -907,6 +992,9 @@ if search_clicked and query.strip():
     start_time = time.time()
     st.session_state.last_sync_summary = None
     niche, hubs, region_label, state_code = parse_usa_query(query)
+    st.session_state.leads_df = pd.DataFrame()  # never show the previous search's results
+    place = find_place(query)
+    abroad = bool(place) and place.get("address", {}).get("country_code") != "us"
 
     status_line = st.empty()
     progress_bar = st.progress(0)
@@ -914,16 +1002,19 @@ if search_clicked and query.strip():
 
     status_line.markdown(f"⚡ **Step 1/2:** Harvesting maximum business records across **{len(hubs)} hubs** & multi-index sources for **{niche}** in **{region_label}**...")
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        f_osm = pool.submit(source_osm_businesses, niche, hubs)
-        f_cc = pool.submit(source_common_crawl_usa, niche, hubs)
-        f_reg = pool.submit(source_us_registry, niche, hubs, state_code)
+    world_res = source_worldwide(place) if place else {}
+    osm_res, cc_res, reg_res = {}, {}, {}
+    if not abroad:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_osm = pool.submit(source_osm_businesses, niche, hubs)
+            f_cc = pool.submit(source_common_crawl_usa, niche, hubs)
+            f_reg = pool.submit(source_us_registry, niche, hubs, state_code)
 
-        osm_res = f_osm.result()
-        cc_res = f_cc.result()
-        reg_res = f_reg.result()
+            osm_res = f_osm.result()
+            cc_res = f_cc.result()
+            reg_res = f_reg.result()
 
-    all_records = list({**osm_res, **cc_res, **reg_res}.values())
+    all_records = list({**world_res, **osm_res, **cc_res, **reg_res}.values())
     with_site = [r for r in all_records if r.get("Website")]
     without_site = [r for r in all_records if not r.get("Website")]
     ordered_records = with_site + without_site
@@ -994,7 +1085,7 @@ if search_clicked and query.strip():
 
         progress_bar.empty()
         live_preview.empty()
-        status_line.success(f"✅ **Max-Volume Search Complete in {elapsed:.1f} seconds!** Scanned **{len(enriched):,}** live USA businesses.")
+        status_line.success(f"✅ **Max-Volume Search Complete in {elapsed:.1f} seconds!** Scanned **{len(enriched):,}** businesses.")
 
 # ==========================================
 # RESULTS DISPLAY (STRICTLY DEDUPLICATED BY DOMAIN/COMPANY)
