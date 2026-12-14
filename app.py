@@ -12,8 +12,8 @@ import time
 # PAGE CONFIGURATION
 # ==========================================
 st.set_page_config(
-    page_title="Data Hunter",
-    page_icon="🇺🇸",
+    page_title="QUARRY",
+    page_icon="⛏️",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
@@ -23,19 +23,22 @@ st.set_page_config(
 # ==========================================
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@700&display=swap');
-.stApp { background:#F2F5F3; color:#10231C; font-family:'Barlow',sans-serif; }
-h1,h2,h3 { font-family:'Barlow Condensed',sans-serif !important; color:#12372A; }
-.hunt-hero { background:
-    repeating-radial-gradient(circle at 88% 50%, transparent 0 26px, rgba(255,106,19,.35) 27px 28px),
-    #12372A;
-  border-bottom:6px solid #FF6A13; border-radius:14px; padding:28px 32px; margin-bottom:22px; }
-.hunt-hero h1 { color:#fff !important; font-size:clamp(2.4rem,6vw,3.8rem); margin:0; padding:0; line-height:1; }
-.hunt-hero p { color:#D5E3DC; margin:10px 0 0; max-width:34rem; font-size:1.05rem; }
-.stButton button, .stDownloadButton button { border-radius:8px; font-weight:600; }
-[data-testid="stMetric"] { background:#fff; border-left:5px solid #FF6A13; border-radius:8px; padding:12px 16px; }
-[data-testid="stForm"] { background:#fff; border-radius:12px; }
-[data-testid="stSidebar"] { background:#E3EBE6; }
+@import url('https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=IBM+Plex+Sans:wght@400;600&display=swap');
+.stApp { background:#E9E8E4; color:#1E2328; font-family:'IBM Plex Sans',sans-serif; }
+h1,h2,h3 { font-family:'Big Shoulders Display',sans-serif !important; color:#1E2328; }
+.quarry { position:relative; overflow:hidden; background:#1E2328; border-radius:6px; padding:36px 34px 44px; margin-bottom:24px; border-bottom:10px solid #F2B705; }
+.quarry::after { content:""; position:absolute; right:0; bottom:0; width:58%; height:100%;
+  background:#3A4047; clip-path:polygon(100% 0,78% 0,78% 24%,56% 24%,56% 48%,34% 48%,34% 72%,12% 72%,12% 100%,100% 100%); }
+.quarry::before { content:""; position:absolute; z-index:1; right:0; bottom:0; width:40%; height:74%;
+  background:repeating-linear-gradient(#6B7075 0 14px,#565C63 14px 17px,#7C8085 17px 34px,#4A5056 34px 37px);
+  clip-path:polygon(100% 0,72% 0,72% 30%,46% 30%,46% 62%,20% 62%,20% 100%,100% 100%); }
+.quarry h1 { position:relative; z-index:2; color:#F2B705 !important; font-size:clamp(3.2rem,9vw,6rem); line-height:.95; margin:0; padding:0; }
+.quarry p { position:relative; z-index:2; color:#fff; margin:12px 0 0; max-width:25rem; font-size:1.1rem; text-shadow:0 1px 6px #1E2328; }
+.stButton button, .stDownloadButton button { border-radius:4px; font-weight:600; }
+button[kind="primary"], button[kind="primaryFormSubmit"] { background:#F2B705 !important; border-color:#F2B705 !important; color:#1E2328 !important; }
+[data-testid="stMetric"] { background:#fff; border-top:6px solid #1E2328; border-radius:4px; padding:12px 16px; }
+[data-testid="stForm"] { background:#fff; border-radius:6px; }
+[data-testid="stSidebar"] { background:#DAD8D2; }
 </style>
 """
 
@@ -44,8 +47,8 @@ def apply_theme():
 
 def hero():
     st.markdown(
-        '<div class="hunt-hero"><h1>Data Hunter</h1>'
-        '<p>Track down businesses worldwide with their websites, phones, emails and social profiles.</p></div>',
+        '<div class="quarry"><h1>QUARRY</h1>'
+        '<p>Dig up businesses anywhere: websites, phones, emails and social profiles.</p></div>',
         unsafe_allow_html=True)
 
 def _search_google(text, key):
@@ -82,7 +85,7 @@ def google_panel(query, parse_query, enrich):
         saved = ""
     key = saved or st.text_input("Google Places API key", type="password")
     cities = st.slider("Cities to search", 1, 15, 3)
-    if not st.button("Hunt on Google Maps", use_container_width=True):
+    if not st.button("Search Google Maps", use_container_width=True):
         return
     if not (query.strip() and key):
         st.warning("Enter a search above and a Google Places API key.")
@@ -599,7 +602,7 @@ def find_place(query: str):
     try:
         hit = requests.get("https://nominatim.openstreetmap.org/search",
             params={"q": parts[1].strip(), "format": "json", "limit": 1, "addressdetails": 1},
-            headers={"User-Agent": "DataHunter/1.0"}, timeout=10).json()[0]
+            headers={"User-Agent": "Quarry/1.0"}, timeout=10).json()[0]
     except Exception:
         return None
     niche = re.sub(r"\b(busin\w*|compan\w*|agenc\w*|services?|firms?)\b", "", parts[0], flags=re.IGNORECASE)
@@ -627,7 +630,7 @@ def source_worldwide(place: dict):
     q = f"[out:json][timeout:60];{head}(" + "".join(f"nwr{f}{scope};" for f in filters) + ");out tags 3000;"
     for url in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"):
         try:
-            elements = requests.post(url, data={"data": q}, headers={"User-Agent": "DataHunter/1.0"}, timeout=70).json()["elements"]
+            elements = requests.post(url, data={"data": q}, headers={"User-Agent": "Quarry/1.0"}, timeout=70).json()["elements"]
             break
         except Exception:
             elements = None
@@ -1040,7 +1043,7 @@ with c_opt1:
 with c_opt2:
     require_contact = st.checkbox("📞 Prioritize businesses with Phone or Email", value=False)
 
-search_clicked = st.button("🚀 Start the hunt", type="primary", use_container_width=True)
+search_clicked = st.button("🚀 Search", type="primary", use_container_width=True)
 
 if "leads_df" not in st.session_state:
     st.session_state.leads_df = pd.DataFrame()
@@ -1200,7 +1203,7 @@ if not st.session_state.leads_df.empty:
             st.download_button(
                 label=f"📥 Download Unique Verified USA Leads CSV ({len(df):,} Businesses)",
                 data=csv_data,
-                file_name="data_hunter_leads.csv",
+                file_name="quarry_leads.csv",
                 mime="text/csv",
                 use_container_width=True
             )
