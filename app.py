@@ -656,6 +656,63 @@ def source_worldwide(place: dict):
     return leads
 
 # ==========================================
+# OVERTURE MAPS: OPEN DATA, ANY BUSINESS TYPE, NO API KEY
+# Data (c) Overture Maps Foundation, overturemaps.org
+# ==========================================
+OVERTURE_PATH = "s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/*"
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def overture_rows(word: str, south: float, north: float, west: float, east: float, region: str):
+    import duckdb
+    con = duckdb.connect()
+    con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
+    con.execute("SET memory_limit='600MB'; SET threads=4;")
+    sql = f"""SELECT id, names.primary, addresses[1].freeform, addresses[1].locality,
+        addresses[1].region, websites[1], phones[1], emails[1], socials
+        FROM read_parquet('{OVERTURE_PATH}')
+        WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ?
+          AND (taxonomy.primary ILIKE ? OR basic_category ILIKE ? OR names.primary ILIKE ?)"""
+    like = "%" + word.replace(" ", "_") + "%"
+    args = [west, east, south, north, like, like, "%" + word + "%"]
+    if region:
+        sql += " AND addresses[1].region = ?"
+        args.append(region)
+    return con.execute(sql + " LIMIT 3000", args).fetchall()
+
+def source_overture(place: dict):
+    synonyms = {"dental": "dent", "dentists": "dent", "lawyers": "law", "roofing": "roof", "roofers": "roof",
+                "plumbers": "plumb", "plumbing": "plumb", "realtors": "real estate", "salons": "salon"}
+    word = place["niche"]
+    word = synonyms.get(word, re.sub(r"s$", "", re.sub(r"ies$", "y", word)))
+    if not word or "boundingbox" not in place:
+        return {}
+    south, north, west, east = (float(v) for v in place["boundingbox"])
+    address = place.get("address", {})
+    region = ""
+    if address.get("country_code") == "us" and place.get("addresstype") == "state":
+        region = address.get("ISO3166-2-lvl4", "").split("-")[-1]
+    try:
+        rows = overture_rows(word, south, north, west, east, region)
+    except Exception as exc:
+        st.warning(f"Overture Maps search failed: {str(exc)[:200]}")
+        return {}
+    leads = {}
+    for pid, name, street, city, reg, site, phone, email, socials in rows:
+        if not name:
+            continue
+        found = {k: next((u for u in (socials or []) if k in u.lower()), "") for k in ("facebook", "instagram", "linkedin")}
+        site = site or ""
+        if site and not site.startswith("http"):
+            site = "https://" + site
+        leads[pid] = {
+            "Business Name": name, "Location": ", ".join(x for x in (street, city, reg) if x), "Website": site,
+            "Seed Phone": phone or "", "Seed Email": email or "", "Seed Facebook": found["facebook"],
+            "Seed Instagram": found["instagram"], "Seed LinkedIn": found["linkedin"],
+            "Intl": address.get("country_code") != "us", "NoGuess": True,
+        }
+    return leads
+
+# ==========================================
 # DOMAIN RESOLVER + WEBSITE & FACEBOOK DEEP SCRAPER
 # ==========================================
 def resolve_domain_smart(biz_name: str):
@@ -816,7 +873,7 @@ def scrape_facebook_about_for_email(fb_url: str):
 
 def deep_enrich_business(lead: dict):
     base_url = lead.get("Website", "")
-    if not base_url and not lead.get("Intl"):
+    if not base_url and not lead.get("Intl") and not lead.get("NoGuess"):
         base_url = resolve_domain_smart(lead["Business Name"])
 
     all_text = ""
@@ -1002,7 +1059,7 @@ if search_clicked and query.strip():
 
     status_line.markdown(f"⚡ **Step 1/2:** Harvesting maximum business records across **{len(hubs)} hubs** & multi-index sources for **{niche}** in **{region_label}**...")
 
-    world_res = source_worldwide(place) if place else {}
+    world_res = (source_overture(place) or source_worldwide(place)) if place else {}
     osm_res, cc_res, reg_res = {}, {}, {}
     if not abroad:
         with ThreadPoolExecutor(max_workers=3) as pool:
