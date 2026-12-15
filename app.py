@@ -17,7 +17,7 @@ st.set_page_config(
 
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=IBM+Plex+Sans:wght@400;600&display=swap');
+@import url('https://googleapis.com');
 .stApp { background:#E9E8E4; color:#1E2328; font-family:'IBM Plex Sans',sans-serif; }
 h1,h2,h3 { font-family:'Big Shoulders Display',sans-serif !important; color:#1E2328; }
 .quarry { position:relative; overflow:hidden; background:#1E2328; border-radius:6px; padding:36px 34px 44px; margin-bottom:24px; border-bottom:10px solid #F2B705; }
@@ -63,19 +63,19 @@ USERS_DB = {
 }
 SECRET_WEBHOOK = st.secrets.get("GSHEET_WEBHOOK_URL", "") if HAS_SECRETS else ""
 
-for key, val in [
+for key, val in (
     ("authenticated", False),
     ("current_user", ""),
     ("gsheet_webhook", SECRET_WEBHOOK),
     ("last_sync_summary", None),
     ("leads_df", pd.DataFrame())
-]:
+):
     if key not in st.session_state:
         st.session_state[key] = val
 
 if not st.session_state.authenticated:
     st.markdown("<br><br>", unsafe_allow_html=True)
-    _, center_col, _ = st.columns([1.2, 1.4, 1.2])
+    _, center_col, _ = st.columns((1.2, 1.4, 1.2))
     with center_col:
         hero()
         with st.form("login_form", clear_on_submit=False):
@@ -103,7 +103,7 @@ APPS_SCRIPT_CODE = r"""function doPost(e) {
   if (lastRow > 1) {
     var existingData = sheet.getRange(2, 4, lastRow - 1, 3).getValues();
     for (var i = 0; i < existingData.length; i++) {
-      var k = (String(existingData[i][2]) || String(existingData[i][0])).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+      var k = (String(existingData[i].slice(2, 3)) || String(existingData[i].slice(0, 1))).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
       if (k && k !== "not listed") existingKeys[k] = true;
     }
   }
@@ -151,12 +151,12 @@ with st.sidebar:
         "Apps Script Web App URL",
         value=st.session_state.gsheet_webhook,
         type="password",
-        placeholder="https://script.google.com/macros/s/.../exec"
+        placeholder="https://google.com"
     )
     with st.expander("📋 60-Second Sheet Setup Guide"):
         st.code(APPS_SCRIPT_CODE, language="javascript")
 
-title_col, logout_col = st.columns([6, 1])
+title_col, logout_col = st.columns((6, 1))
 with title_col:
     hero()
 with logout_col:
@@ -168,7 +168,7 @@ with logout_col:
         st.rerun()
 
 
-col1, col2, col3 = st.columns([3.2, 1.5, 1.3])
+col1, col2, col3 = st.columns((3.2, 1.5, 1.3))
 with col1:
     query = st.text_input(
         "Search keyword or niche",
@@ -176,20 +176,21 @@ with col1:
         label_visibility="collapsed"
     )
 with col2:
-    state_options = ["All U.S. States (Nationwide)"] + [f"{k.title()} ({v})" for k, v in US_STATES_MAP.items()]
+    state_options = list(("All U.S. States (Nationwide)",)) + list(f"{k.title()} ({v})" for k, v in US_STATES_MAP.items())
     state_choice = st.selectbox("State / Region", state_options, label_visibility="collapsed")
 with col3:
+    volume_choices = (100, 250, 500, 1000, 2000)
     max_leads = st.selectbox(
         "Target Volume",
-,
+        volume_choices,
         index=1,
         format_func=lambda x: f"Up to {x:,} Leads",
         label_visibility="collapsed"
     )
 
-f1, f2, f3, f4 = st.columns([2.2, 1.4, 1.2, 1.4])
+f1, f2, f3, f4 = st.columns((2.0, 1.4, 1.2, 1.4))
 with f1:
-    sector_options = ["All / Single Keyword Search"] + list(NAICS_SECTORS.keys())
+    sector_options = list(("All / Single Keyword Search",)) + list(NAICS_SECTORS.keys())
     sector_choice = st.selectbox("Industry Sector (Optional)", sector_options, label_visibility="collapsed")
 with f2:
     require_social = st.checkbox("✅ Must have ≥ 1 Social (LI / FB / IG)", value=True)
@@ -223,3 +224,8 @@ if search_clicked and (query.strip() or sector_choice != "All / Single Keyword S
         key=lambda r: (
             bool(r.get("Website")),
             bool(r.get("Seed LI") or r.get("Seed FB") or r.get("Seed IG")),
+            bool(r.get("Seed Email") or r.get("Seed Phone"))
+        ),
+        reverse=True
+    )
+
