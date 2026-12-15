@@ -1,217 +1,231 @@
 import re
-import json
-import random
-from urllib.parse import urlparse, urljoin
+import time
+from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import pandas as pd
 import requests
-from bs4 import BeautifulSoup
-from geo_naics import NAICS_SECTORS, US_STATES_MAP, USA_STATE_HUBS, DEFAULT_TOP_HUBS
+import streamlit as st
+from geo_naics import NAICS_SECTORS, US_STATES_MAP
+from engine import parse_query, discover_all_businesses, enrich_lead
+
+st.set_page_config(
+    page_title="QUARRY",
+    page_icon="⛏️",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
+
+CSS = """
+<style>
+@import url('https://googleapis.com');
+.stApp { background:#E9E8E4; color:#1E2328; font-family:'IBM Plex Sans',sans-serif; }
+h1,h2,h3 { font-family:'Big Shoulders Display',sans-serif !important; color:#1E2328; }
+.quarry { position:relative; overflow:hidden; background:#1E2328; border-radius:6px; padding:36px 34px 44px; margin-bottom:24px; border-bottom:10px solid #F2B705; }
+.quarry::after { content:""; position:absolute; right:0; bottom:0; width:58%; height:100%;
+  background:#3A4047; clip-path:polygon(100% 0,78% 0,78% 24%,56% 24%,56% 48%,34% 48%,34% 72%,12% 72%,12% 100%,100% 100%); }
+.quarry::before { content:""; position:absolute; z-index:1; right:0; bottom:0; width:40%; height:74%;
+  background:repeating-linear-gradient(#6B7075 0 14px,#565C63 14px 17px,#7C8085 17px 34px,#4A5056 34px 37px);
+  clip-path:polygon(100% 0,72% 0,72% 30%,46% 30%,46% 62%,20% 62%,20% 100%,100% 100%); }
+.quarry h1 { position:relative; z-index:2; color:#F2B705 !important; font-size:clamp(3.2rem,9vw,6rem); line-height:.95; margin:0; padding:0; }
+.quarry p { position:relative; z-index:2; color:#fff; margin:12px 0 0; max-width:32rem; font-size:1.1rem; text-shadow:0 1px 6px #1E2328; }
+.stButton button, .stDownloadButton button { border-radius:4px; font-weight:600; }
+button[kind="primary"], button[kind="primaryFormSubmit"] { background:#F2B705 !important; border-color:#F2B705 !important; color:#1E2328 !important; }
+[data-testid="stMetric"] { background:#fff; border-top:6px solid #1E2328; border-radius:4px; padding:12px 16px; }
+[data-testid="stForm"] { background:#fff; border-radius:6px; }
+[data-testid="stSidebar"] { background:#DAD8D2; }
+</style>
+"""
+st.markdown(CSS, unsafe_allow_html=True)
+
+
+def hero():
+    st.markdown(
+        '<div class="quarry"><h1>QUARRY</h1>'
+        '<p>High-volume business discovery engine: websites, decision-makers, emails & verified social profiles.</p></div>',
+        unsafe_allow_html=True
+    )
+
 
 try:
-    from ddgs import DDGS
-except ImportError:
-    DDGS = None
+    _ = "users" in st.secrets
+    HAS_SECRETS = True
+except Exception:
+    HAS_SECRETS = False
 
-NON_BIZ = (
-    "zoominfo.com", "apollo.io", "lusha.com", "linkedin.com", "facebook.com", "instagram.com",
-    "twitter.com", "x.com", "threads.net", "youtube.com", "tiktok.com", "pinterest.com",
-    "wikipedia.org", "reddit.com", "quora.com", "google.com", "bing.com", "yahoo.com",
-    "duckduckgo.com", "yelp.com", "yellowpages.com", "clutch.co", "bbb.org", "tripadvisor.com",
-    "crunchbase.com", "dnb.com", "manta.com", "whitepages.com", "alignable.com", "bizapedia.com",
-    "care.com", "caring.com", "aplaceformom.com", "angi.com", "homeadvisor.com", "thumbtack.com",
-    "indeed.com", "glassdoor.com", "bloomberg.com", "forbes.com", "mapquest.com", "foursquare.com",
-    "goodfirms.co", "upcity.com", "expertise.com", "healthgrades.com", "zocdoc.com", "chamberofcommerce.com"
-)
-
-USER_AGENTS = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-)
-
-ROLE_PATTERN = (
-    r"(Owner|Co-Founder|Founder|Chief Executive Officer|CEO|President|Managing Director|"
-    r"Executive Director|Associate Director|Administrator|Practice Manager|Principal|General Manager)"
-)
-PERSON_BEFORE_ROLE = re.compile(
-    rf"\b([A-Z][a-z]{{1,15}}\s+(?:[A-Z]\.\s+)?[A-Z][a-z]{{1,18}})\s*(?:,|\-|\–|\||is\s+the|is)?\s*\b{ROLE_PATTERN}\b"
-)
-ROLE_BEFORE_PERSON = re.compile(
-    rf"\b{ROLE_PATTERN}\s*(?::|\-|\–|\||,)?\s*\b([A-Z][a-z]{{1,15}}\s+(?:[A-Z]\.\s+)?[A-Z][a-z]{{1,18}})\b"
-)
-BAD_NAME_WORDS = {"our ", "the ", "meet ", "about ", "contact ", "home ", "read ", "view ", "click ", "learn "}
-
-OVERTURE_PATH = "s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/*"
-
-OSM_CATEGORIES = {
-    "real estate": (("office", "estate_agent"),), "realtor": (("office", "estate_agent"),),
-    "restaurant": (("amenity", "restaurant"),), "cafe": (("amenity", "cafe"),), "bakery": (("shop", "bakery"),),
-    "dental": (("amenity", "dentist"),), "dentist": (("amenity", "dentist"),), "clinic": (("amenity", "clinic"),),
-    "pharmacy": (("amenity", "pharmacy"),), "hospital": (("amenity", "hospital"),),
-    "lawyer": (("office", "lawyer"),), "law": (("office", "lawyer"),), "account": (("office", "accountant"),),
-    "insurance": (("office", "insurance"),), "software": (("office", "it"),), "it": (("office", "it"),),
-    "marketing": (("office", "advertising_agency"), ("office", "company")),
-    "agency": (("office", "advertising_agency"), ("office", "employment_agency"), ("office", "company")),
-    "roofing": (("craft", "roofer"),), "plumb": (("craft", "plumber"),), "electric": (("craft", "electrician"),),
-    "construction": (("office", "construction_company"), ("craft", "builder")),
-    "salon": (("shop", "hairdresser"), ("shop", "beauty")), "gym": (("leisure", "fitness_centre"),),
-    "hotel": (("tourism", "hotel"),), "school": (("amenity", "school"),), "car dealer": (("shop", "car"),),
-    "car repair": (("shop", "car_repair"),), "bank": (("amenity", "bank"),), "travel": (("shop", "travel_agency"),)
+DEFAULT_USERS = {
+    "admin": "homeofdata2026",
+    "osama": "Osama@2026",
+    "team1": "Leads@2026"
 }
+USERS_DB = {
+    k.strip().lower(): str(v)
+    for k, v in (dict(st.secrets["users"]) if (HAS_SECRETS and "users" in st.secrets) else DEFAULT_USERS).items()
+}
+SECRET_WEBHOOK = st.secrets.get("GSHEET_WEBHOOK_URL", "") if HAS_SECRETS else ""
 
-
-def get_headers():
-    return {
-        "User-Agent": random.choice(USER_AGENTS),
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9"
-    }
-
-
-def normalize_domain(url: str) -> str:
-    if not url:
-        return ""
-    if not url.startswith("http"):
-        url = "https://" + url
-    return urlparse(url).netloc.lower().replace("www.", "").strip()
-
-
-def clean_social_url(url: str, platform: str) -> str:
-    if not url:
-        return ""
-    u = url.strip().split("?").pop(0).split("#").pop(0).rstrip("/")
-    lu = u.lower()
-    junk = (
-        "/sharer", "/share", "/intent/", "/plugins/", "/tr?", "dialog/share",
-        "addtoany", "sharethis", "/groups/", "/events/", "/posts/", "/p/", "/reel/", "/watch"
-    )
-    if any(j in lu for j in junk):
-        return ""
-    if platform == "LI":
-        if ("https://linkedin.com" in lu or "https://linkedin.com" in lu) and not lu.endswith(("linkedin.com", "/company", "/in")):
-            return u
-    elif platform == "FB":
-        if ("https://facebook.com" in lu or "https://fb.com" in lu) and not lu.endswith(("facebook.com", "fb.com")):
-            return u
-    elif platform == "IG":
-        if "https://instagram.com" in lu and not lu.endswith(("instagram.com", "/explore", "/accounts")):
-            return u
-    elif platform == "TH":
-        if "threads.net/" in lu and not lu.endswith("threads.net"):
-            return u
-    return ""
-
-
-def parse_query(
-    raw_q: str,
-    sector_choice: str = "All / Single Keyword Search",
-    state_choice: str = "All U.S. States (Nationwide)"
+for key, val in (
+    ("authenticated", False),
+    ("current_user", ""),
+    ("gsheet_webhook", SECRET_WEBHOOK),
+    ("last_sync_summary", None),
+    ("leads_df", pd.DataFrame())
 ):
-    q = raw_q.strip()
-    ql = q.lower()
-    terms = list((q,)) if q else list()
+    if key not in st.session_state:
+        st.session_state[key] = val
 
-    if sector_choice in NAICS_SECTORS:
-        sub_terms = NAICS_SECTORS.get(sector_choice, ())
-        terms = list(f"{q} {t}".strip() for t in sub_terms[:4]) if q else list(sub_terms)
-
-    matched_state = None
-    if state_choice and state_choice != "All U.S. States (Nationwide)":
-        st_lower = state_choice.split("(").pop(0).strip().lower()
-        if st_lower in USA_STATE_HUBS:
-            matched_state = st_lower
-
-    if not matched_state:
-        for st_name in US_STATES_MAP:
-            if re.search(rf"\b{re.escape(st_name)}\b", ql):
-                matched_state = st_name
-                q = re.sub(rf"\b(in|near|around|across)?\s*{re.escape(st_name)}\b", "", q, flags=re.I).strip(" ,-")
-                break
-
-    if not matched_state and re.search(r"\b(usa|united states)\b", ql):
-        q = re.sub(r"\b(in|near|around|across)?\s*(usa|united states)\b", "", q, flags=re.I).strip(" ,-")
-        hubs = list(DEFAULT_TOP_HUBS)
-        random.shuffle(hubs)
-        niche = q or next(iter(terms), "business")
-        return niche, terms or list((niche,)), hubs[:20], "USA Nationwide", "US", False
-
-    if matched_state:
-        hubs = USA_STATE_HUBS.get(matched_state, DEFAULT_TOP_HUBS)
-        region_lbl = matched_state.title()
-        st_code = US_STATES_MAP.get(matched_state, "US")
-        niche = q or next(iter(terms), "business")
-        return niche, terms or list((niche,)), hubs, region_lbl, st_code, True
-
-    parts = re.split(r"\b(?:in|near|around)\b", q, maxsplit=1, flags=re.I)
-    if len(parts) == 2 and parts[-1].strip():
-        niche = parts.pop(0).strip() or next(iter(terms), "business")
-        city_str = parts.pop(0).strip()
-        return niche, terms or list((niche,)), list((city_str,)), city_str, "US", True
-
-    hubs = list(DEFAULT_TOP_HUBS)
-    random.shuffle(hubs)
-    niche = q or next(iter(terms), "business")
-    return niche, terms or list((niche,)), hubs[:18], "USA Nationwide", "US", False
+if not st.session_state.authenticated:
+    st.markdown("<br><br>", unsafe_allow_html=True)
+    _, center_col, _ = st.columns((1.2, 1.4, 1.2))
+    with center_col:
+        hero()
+        with st.form("login_form", clear_on_submit=False):
+            u_in = st.text_input("Username", placeholder="Enter your username")
+            p_in = st.text_input("Password", type="password", placeholder="Enter your password")
+            if st.form_submit_button("🔐 Sign In", type="primary", use_container_width=True):
+                uc = u_in.strip().lower()
+                if uc in USERS_DB and USERS_DB[uc] == p_in:
+                    st.session_state.authenticated = True
+                    st.session_state.current_user = uc
+                    st.rerun()
+                else:
+                    st.error("Invalid username or password. Please try again.")
+    st.stop()
 
 
-def find_place(query: str, region_lbl: str = ""):
-    parts = re.split(r"\b(?:in|near|around)\b", query, maxsplit=1, flags=re.IGNORECASE)
-    loc_q = parts[-1].strip() if len(parts) == 2 else (
-        f"{region_lbl}, USA" if region_lbl and region_lbl != "USA Nationwide" else ""
-    )
-    if not loc_q:
-        return None
-    try:
-        hits = requests.get(
-            "https://openstreetmap.org",
-            params={"q": loc_q, "format": "json", "limit": 1, "addressdetails": 1},
-            headers={"User-Agent": "QuarryLeadEngine/2.0"},
-            timeout=8
-        ).json()
-        if not hits:
-            return None
-        hit = next(iter(hits))
-        raw_niche = parts.pop(0) if len(parts) == 2 else re.sub(re.escape(region_lbl), "", query, flags=re.I)
-        niche = re.sub(r"\b(busin\w*|compan\w*|agenc\w*|services?|firms?)\b", "", raw_niche, flags=re.IGNORECASE)
-        hit["niche"] = " ".join(niche.lower().split()) or raw_niche.strip().lower()
-        return hit
-    except Exception:
-        return None
-
-
-def search_overture(place: dict):
-    if not place or "boundingbox" not in place:
-        return {}
-    synonyms = {
-        "dental": "dent", "dentists": "dent", "lawyers": "law", "roofing": "roof", "roofers": "roof",
-        "plumbers": "plumb", "plumbing": "plumb", "realtors": "real estate", "salons": "salon",
-        "marketing": "advertising", "digital marketing": "advertising", "agency": "agency"
+APPS_SCRIPT_CODE = r"""function doPost(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var payload = JSON.parse(e.postData.contents);
+  var leads = payload.leads || [];
+  var headers = ["Timestamp", "Added By", "Search Query", "Business Name", "Location", "Website", "Phone Number", "Alt Phone", "Public Email", "Alt Email", "Company LinkedIn", "Facebook", "Instagram", "Threads"];
+  if (sheet.getLastRow() === 0) { sheet.appendRow(headers); }
+  var lastRow = sheet.getLastRow();
+  var existingKeys = {};
+  if (lastRow > 1) {
+    var existingData = sheet.getRange(2, 4, lastRow - 1, 3).getValues();
+    for (var i = 0; i < existingData.length; i++) {
+      var k = (String(existingData[i].slice(2, 3)) || String(existingData[i].slice(0, 1))).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+      if (k && k !== "not listed") existingKeys[k] = true;
     }
-    word = place.get("niche", "")
-    word = synonyms.get(word, re.sub(r"s$", "", re.sub(r"ies$", "y", word)))
-    if not word:
-        return {}
+  }
+  var added = 0;
+  var now = new Date().toISOString();
+  for (var j = 0; j < leads.length; j++) {
+    var r = leads[j];
+    var key = (String(r["Website"]) || String(r["Business Name"])).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+    if (key && !existingKeys[key]) {
+      sheet.appendRow([now, payload.user || "", payload.query || "", r["Business Name"], r["Location"], r["Website"], r["Phone Number"], r["Alt Phone"], r["Public Email"], r["Alt Email"], r["Company LinkedIn"], r["Facebook"], r["Instagram"], r["Threads"]]);
+      existingKeys[key] = true;
+      added++;
+    }
+  }
+  return ContentService.createTextOutput(JSON.stringify({status: "ok", added: added, total_sent: leads.length})).setMimeType(ContentService.MimeType.JSON);
+}"""
 
-    south, north, west, east = (float(v) for v in place["boundingbox"])
-    address = place.get("address", {})
-    region = ""
-    if address.get("country_code") == "us" and place.get("addresstype") == "state":
-        region = address.get("ISO3166-2-lvl4", "").split("-").pop()
 
+def sync_leads_to_google_sheets(df_to_sync: pd.DataFrame, query_text: str, user_name: str):
+    webhook_url = st.session_state.gsheet_webhook.strip()
+    if not webhook_url or df_to_sync.empty:
+        return None
     try:
-        import duckdb
-        con = duckdb.connect()
-        con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
-        con.execute("SET memory_limit='600MB'; SET threads=4;")
-        sql = (
-            "SELECT id, names.primary, addresses[1].freeform, addresses[1].locality, "
-            "addresses[1].region, websites[1], phones[1], emails[1], socials "
-            f"FROM read_parquet('{OVERTURE_PATH}') "
-            "WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ? "
-            "AND (taxonomy.primary ILIKE ? OR basic_category ILIKE ? OR names.primary ILIKE ?)"
-        )
-        like = "%" + word.replace(" ", "_") + "%"
-        args = list((west, east, south, north, like, like, "%" + word + "%"))
-        if region:
-            sql += " AND addresses[1].region = ?"
-            args.append(region)
+        records = df_to_sync.to_dict(orient="records")
+        resp = requests.post(webhook_url, json={"user": user_name, "query": query_text, "leads": records}, timeout=15)
+        if resp.status_code == 200:
+            res_json = resp.json()
+            return {"ok": True, "added": res_json.get("added", len(records)), "total_sent": res_json.get("total_sent", len(records))}
+        return {"ok": False, "error": f"HTTP {resp.status_code}"}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+with st.sidebar:
+    st.markdown(f"**👤 Signed in as:** `{st.session_state.current_user}`")
+    if st.button("🚪 Logout", key="sidebar_logout_btn", use_container_width=True):
+        st.session_state.authenticated = False
+        st.session_state.current_user = ""
+        st.session_state.leads_df = pd.DataFrame()
+        st.rerun()
+
+    st.divider()
+    st.subheader("🗄️ Google Sheets Master DB")
+    st.session_state.gsheet_webhook = st.text_input(
+        "Apps Script Web App URL",
+        value=st.session_state.gsheet_webhook,
+        type="password",
+        placeholder="https://google.com"
+    )
+    with st.expander("📋 60-Second Sheet Setup Guide"):
+        st.code(APPS_SCRIPT_CODE, language="javascript")
+
+title_col, logout_col = st.columns((6, 1))
+with title_col:
+    hero()
+with logout_col:
+    st.markdown("<div style='height: 18px;'></div>", unsafe_allow_html=True)
+    if st.button("🚪 Logout", key="top_logout_btn", use_container_width=True):
+        st.session_state.authenticated = False
+        st.session_state.current_user = ""
+        st.session_state.leads_df = pd.DataFrame()
+        st.rerun()
+
+
+col1, col2, col3 = st.columns((3.2, 1.5, 1.3))
+with col1:
+    query = st.text_input(
+        "Search keyword or niche",
+        placeholder='e.g. "digital marketing agency in Texas", "dental clinic", "roofing in Florida"',
+        label_visibility="collapsed"
+    )
+with col2:
+    state_options = list(("All U.S. States (Nationwide)",)) + list(f"{k.title()} ({v})" for k, v in US_STATES_MAP.items())
+    state_choice = st.selectbox("State / Region", state_options, label_visibility="collapsed")
+with col3:
+    volume_choices = (100, 250, 500, 1000, 2000)
+    max_leads = st.selectbox(
+        "Target Volume",
+        volume_choices,
+        index=1,
+        format_func=lambda x: f"Up to {x:,} Leads",
+        label_visibility="collapsed"
+    )
+
+f1, f2, f3, f4 = st.columns((2.0, 1.4, 1.2, 1.4))
+with f1:
+    sector_options = list(("All / Single Keyword Search",)) + list(NAICS_SECTORS.keys())
+    sector_choice = st.selectbox("Industry Sector (Optional)", sector_options, label_visibility="collapsed")
+with f2:
+    require_social = st.checkbox("✅ Must have ≥ 1 Social (LI / FB / IG)", value=True)
+with f3:
+    require_email = st.checkbox("📧 Must have Public Email", value=False)
+with f4:
+    deep_social_search = st.checkbox("🔍 Deep Social Lookup (+30% socials)", value=True)
+
+search_clicked = st.button("🚀 Search Businesses", type="primary", use_container_width=True)
+
+if search_clicked and (query.strip() or sector_choice != "All / Single Keyword Search"):
+    start_time = time.time()
+    st.session_state.last_sync_summary = None
+    st.session_state.leads_df = pd.DataFrame()
+
+    niche, terms, hubs, region_lbl, st_code, has_loc = parse_query(query, sector_choice, state_choice)
+
+    status_line = st.empty()
+    progress_bar = st.progress(0)
+    live_preview = st.empty()
+
+    status_line.markdown(
+        f"⚡ **Step 1/2:** Querying 5 live indexes across **{len(hubs)} hubs** for **{niche}** in **{region_lbl}**..."
+    )
+
+    discovered = discover_all_businesses(niche, terms, hubs, has_loc, region_lbl)
+    all_records = list(discovered.values())
+
+    scored = sorted(
+        all_records,
+        key=lambda r: (
+            bool(r.get("Website")),
+            bool(r.get("Seed LI") or r.get("Seed FB") or r.get("Seed IG")),
+            bool(r.get("Seed Email") or r.get("Seed Phone"))
+        ),
+        reverse=True
+    )
+
