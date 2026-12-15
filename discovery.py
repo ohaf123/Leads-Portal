@@ -28,7 +28,7 @@ IG_DOM = "instagram.com" + "/"
 TH_DOM = "threads.net" + "/"
 NOMINATIM_URL = "https://" + "nominatim.openstreetmap.org" + "/search"
 METEO_URL = "https://" + "geocoding-api." + "open-meteo.com" + "/v1/search"
-NPI_API_URL = "https://" + "npiregistry.cms.hhs.gov" + "/api/"
+NPI_API_URL = "https://" + "npiregistry.cms." + "hhs.gov" + "/api/"
 OVERPASS_URLS = (
     "https://" + "overpass-api.de" + "/api/interpreter",
     "https://" + "overpass.kumi.systems" + "/api/interpreter"
@@ -231,74 +231,4 @@ def search_overture(place: dict):
     region = ""
     if address.get("country_code") == "us" and place.get("addresstype") == "state":
         region = address.get("ISO3166-2-lvl4", "").split("-").pop()
-
-def search_npi_registry(niche: str, hubs: list, st_code: str):
-    health_kws = (
-        "home care", "home health", "hospice", "nursing", "assisted living", "senior care",
-        "mental health", "behavioral health", "therapy", "therapist", "counseling", "psychiatr",
-        "dental", "dentist", "orthodont", "clinic", "medical", "physician", "doctor", "hospital",
-        "chiropract", "physical therapy", "rehab", "pharmacy", "pediatric", "dermatolog", "optometr",
-        "urgent care", "health", "wellness", "cardio", "oncolog", "surgical", "podiatr"
-    )
-    nl = niche.lower()
-    if not any(k in nl for k in health_kws):
-        return {}
-
-    leads = {}
-    tax_term = re.sub(r"\b(busin\w*|compan\w*|agenc\w*|services?|firms?|practices?|providers?)\b", "", niche, flags=re.I)
-    tax_term = " ".join(tax_term.split()).strip(" ,-") or niche.strip()
-    cities = list(dict.fromkeys(h.split(",").pop(0).strip() for h in hubs[:14]))
-    npi_url = "https://" + "npiregistry.cms." + "hhs.gov" + "/api/"
-
-    def query_npi(city_name):
-        out = {}
-        params = {
-            "version": "2.1",
-            "enumeration_type": "NPI-2",
-            "taxonomy_description": tax_term,
-            "limit": 200
-        }
-        if st_code and len(st_code) == 2 and st_code != "US":
-            params["state"] = st_code
-        if city_name:
-            params["city"] = city_name
-        try:
-            res = requests.get(npi_url, params=params, timeout=8).json()
-            for r in res.get("results", list()):
-                basic = r.get("basic", {})
-                b_name = (basic.get("organization_name") or "").strip().title()
-                if not b_name:
-                    continue
-                addrs = r.get("addresses", list())
-                loc_addr = next((a for a in addrs if a.get("address_purpose") == "LOCATION"), next(iter(addrs), {}))
-                street = (loc_addr.get("address_1") or "").title()
-                city = (loc_addr.get("city") or city_name).title()
-                state = loc_addr.get("state") or st_code
-                full_loc = ", ".join(x for x in (street, city, state) if x)
-
-                ao_first = (basic.get("authorized_official_first_name") or "").strip().title()
-                ao_last = (basic.get("authorized_official_last_name") or "").strip().title()
-                ao_title = (basic.get("authorized_official_title_or_position") or "Authorized Official").strip().title()
-                ao_phone = (basic.get("authorized_official_telephone_number") or loc_addr.get("telephone_number") or "").strip()
-
-                leaders = list()
-                if ao_first or ao_last:
-                    leaders.append((f"{ao_first} {ao_last}".strip(), ao_title, ""))
-
-                npi_num = str(r.get("number", ""))
-                out[f"npi_{npi_num}"] = dict([
-                    ("Business Name", b_name), ("Location", full_loc), ("Website", ""),
-                    ("Seed Phone", ao_phone), ("Seed Email", ""),
-                    ("Seed FB", ""), ("Seed IG", ""), ("Seed LI", ""),
-                    ("Leaders", leaders)
-                ])
-        except Exception:
-            pass
-        return out
-
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        for fut in as_completed(list(ex.submit(query_npi, c) for c in cities)):
-            leads.update(fut.result())
-    return leads
-
 
