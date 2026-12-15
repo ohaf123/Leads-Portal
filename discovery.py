@@ -21,7 +21,6 @@ NON_BIZ = (
     "goodfirms.co", "upcity.com", "expertise.com", "healthgrades.com", "zocdoc.com", "chamberofcommerce.com"
 )
 
-OVERTURE_PATH = "s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/*"
 LI_IN = "linkedin.com" + "/in/"
 LI_CO = "linkedin.com" + "/company/"
 FB_DOM = "facebook.com" + "/"
@@ -29,11 +28,74 @@ IG_DOM = "instagram.com" + "/"
 TH_DOM = "threads.net" + "/"
 NOMINATIM_URL = "https://" + "nominatim.openstreetmap.org" + "/search"
 METEO_URL = "https://" + "geocoding-api." + "open-meteo.com" + "/v1/search"
+NPI_API_URL = "https://" + "npiregistry.cms.hhs.gov" + "/api/"
 OVERPASS_URLS = (
     "https://" + "overpass-api.de" + "/api/interpreter",
     "https://" + "overpass.kumi.systems" + "/api/interpreter"
 )
 
+HEALTH_KEYWORDS = (
+    "home care", "home health", "hospice", "nursing", "assisted living", "senior care",
+    "mental health", "behavioral health", "therapy", "therapist", "counseling", "psychiatr",
+    "dental", "dentist", "orthodont", "clinic", "medical", "physician", "doctor", "hospital",
+    "chiropract", "physical therapy", "rehab", "pharmacy", "pediatric", "dermatolog", "optometr",
+    "urgent care", "health", "wellness", "cardio", "oncolog", "surgical", "podiatr"
+)
+
+OSM_TAG_MAP = {
+    "real estate": (("office", "estate_agent"), ("office", "property_management")),
+    "realtor": (("office", "estate_agent"),),
+    "cleaning": (("craft", "cleaning"), ("shop", "laundry"), ("office", "company")),
+    "plumb": (("craft", "plumber"), ("shop", "trade")),
+    "roof": (("craft", "roofer"),),
+    "electric": (("craft", "electrician"),),
+    "hvac": (("craft", "hvac"),),
+    "construct": (("office", "construction_company"), ("craft", "builder")),
+    "marketing": (("office", "advertising_agency"), ("office", "company")),
+    "agency": (("office", "advertising_agency"), ("office", "employment_agency"), ("office", "company")),
+    "software": (("office", "it"), ("office", "company")),
+    "it ": (("office", "it"),),
+    "law": (("office", "lawyer"),),
+    "attorney": (("office", "lawyer"),),
+    "account": (("office", "accountant"),),
+    "insurance": (("office", "insurance"),),
+    "dental": (("amenity", "dentist"), ("healthcare", "dentist")),
+    "dentist": (("amenity", "dentist"), ("healthcare", "dentist")),
+    "clinic": (("amenity", "clinic"), ("healthcare", "clinic")),
+    "mental": (("healthcare", "psychotherapist"), ("healthcare", "counselling"), ("amenity", "clinic")),
+    "home care": (("social_facility", "assisted_living"), ("healthcare", "homecare"), ("office", "company")),
+    "fitness": (("leisure", "fitness_centre"), ("leisure", "sports_centre")),
+    "coach": (("leisure", "fitness_centre"), ("office", "company")),
+    "gym": (("leisure", "fitness_centre"),),
+    "restaurant": (("amenity", "restaurant"),),
+    "cafe": (("amenity", "cafe"),),
+    "salon": (("shop", "hairdresser"), ("shop", "beauty")),
+    "auto": (("shop", "car"), ("shop", "car_repair")),
+    "hotel": (("tourism", "hotel"),)
+}
+
+_OVERTURE_CACHE = ""
+
+def get_latest_overture_path() -> str:
+    global _OVERTURE_CACHE
+    if _OVERTURE_CACHE:
+        return _OVERTURE_CACHE
+    try:
+        cat = requests.get("https://" + "stac.overturemaps.org" + "/catalog.json", timeout=5).json()
+        latest = cat.get("latest") or ""
+        if not latest:
+            for link in cat.get("links", list()):
+                href = str(link.get("href", ""))
+                m = re.search(r"(202\d-\d{2}-\d{2}\.\d+)", href)
+                if m:
+                    latest = m.group(1)
+        if latest:
+            _OVERTURE_CACHE = f"s3://overturemaps-us-west-2/release/{latest}/theme=places/type=place/*"
+            return _OVERTURE_CACHE
+    except Exception:
+        pass
+    _OVERTURE_CACHE = "s3://overturemaps-us-west-2/release/2026-02-18.0/theme=places/type=place/*"
+    return _OVERTURE_CACHE
 
 def normalize_domain(url: str) -> str:
     if not url:
@@ -67,6 +129,10 @@ def clean_social_url(url: str, platform: str) -> str:
             return u
     return ""
 
+def clean_niche_text(text: str) -> str:
+    t = re.sub(r"\b(busin\w*|compan\w*|agenc\w*|services?|firms?|practices?|providers?)\b", "", text, flags=re.I)
+    return " ".join(t.split()).strip(" ,-") or text.strip()
+
 def parse_query(
     raw_q: str,
     sector_choice: str = "All / Single Keyword Search",
@@ -78,7 +144,7 @@ def parse_query(
 
     if sector_choice in NAICS_SECTORS:
         sub_terms = NAICS_SECTORS.get(sector_choice, ())
-        terms = list(f"{q} {t}".strip() for t in sub_terms[:4]) if q else list(sub_terms)
+        terms = list(f"{q} {t}".strip() for t in sub_terms[:5]) if q else list(sub_terms)
 
     matched_state = None
     if state_choice and state_choice != "All U.S. States (Nationwide)":
@@ -98,7 +164,7 @@ def parse_query(
         hubs = list(DEFAULT_TOP_HUBS)
         random.shuffle(hubs)
         niche = q or next(iter(terms), "business")
-        return niche, terms or list((niche,)), hubs[:20], "USA Nationwide", "US", False
+        return niche, terms or list((niche,)), hubs[:24], "USA Nationwide", "US", False
 
     if matched_state:
         hubs = USA_STATE_HUBS.get(matched_state, DEFAULT_TOP_HUBS)
@@ -116,7 +182,7 @@ def parse_query(
     hubs = list(DEFAULT_TOP_HUBS)
     random.shuffle(hubs)
     niche = q or next(iter(terms), "business")
-    return niche, terms or list((niche,)), hubs[:18], "USA Nationwide", "US", False
+    return niche, terms or list((niche,)), hubs[:20], "USA Nationwide", "US", False
 
 def find_place(query: str, region_lbl: str = ""):
     parts = re.split(r"\b(?:in|near|around)\b", query, maxsplit=1, flags=re.IGNORECASE)
@@ -129,15 +195,14 @@ def find_place(query: str, region_lbl: str = ""):
         hits = requests.get(
             NOMINATIM_URL,
             params={"q": loc_q, "format": "json", "limit": 1, "addressdetails": 1},
-            headers={"User-Agent": "QuarryLeadEngine/2.0"},
+            headers={"User-Agent": "QuarryLeadEngine/3.0"},
             timeout=8
         ).json()
         if not hits:
             return None
         hit = next(iter(hits))
         raw_niche = parts.pop(0) if len(parts) == 2 else re.sub(re.escape(region_lbl), "", query, flags=re.I)
-        niche = re.sub(r"\b(busin\w*|compan\w*|agenc\w*|services?|firms?)\b", "", raw_niche, flags=re.IGNORECASE)
-        hit["niche"] = " ".join(niche.lower().split()) or raw_niche.strip().lower()
+        hit["niche"] = clean_niche_text(raw_niche).lower()
         return hit
     except Exception:
         return None
@@ -145,236 +210,25 @@ def find_place(query: str, region_lbl: str = ""):
 def search_overture(place: dict):
     if not place or "boundingbox" not in place:
         return {}
-    synonyms = {
-        "dental": "dent", "dentists": "dent", "lawyers": "law", "roofing": "roof", "roofers": "roof",
-        "plumbers": "plumb", "plumbing": "plumb", "realtors": "real estate", "salons": "salon",
-        "marketing": "advertising", "digital marketing": "advertising", "agency": "agency"
-    }
-    word = place.get("niche", "")
-    word = synonyms.get(word, re.sub(r"s$", "", re.sub(r"ies$", "y", word)))
+    word = place.get("niche", "").strip()
     if not word:
         return {}
 
+    tokens = list(w for w in re.findall(r"[a-z]{3,}", word) if w not in ("the", "and", "for"))
+    if not tokens:
+        return {}
+    pattern_main = "%" + "%".join(tokens[:2]) + "%"
+    pattern_first = "%" + tokens.pop(0)[:5] + "%"
+
     south, north, west, east = (float(v) for v in place["boundingbox"])
+    if abs(north - south) < 0.25:
+        south -= 0.18
+        north += 0.18
+        west -= 0.18
+        east += 0.18
+
     address = place.get("address", {})
     region = ""
     if address.get("country_code") == "us" and place.get("addresstype") == "state":
         region = address.get("ISO3166-2-lvl4", "").split("-").pop()
-
-    try:
-        import duckdb
-        con = duckdb.connect()
-        con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
-        con.execute("SET memory_limit='600MB'; SET threads=4;")
-        sql = (
-            "SELECT id, names.primary, addresses.freeform, addresses.locality, "
-            "addresses.region, websites, phones, emails, socials "
-            f"FROM read_parquet('{OVERTURE_PATH}') "
-            "WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ? "
-            "AND (taxonomy.primary ILIKE ? OR basic_category ILIKE ? OR names.primary ILIKE ?)"
-        )
-        like = "%" + word.replace(" ", "_") + "%"
-        args = list((west, east, south, north, like, like, "%" + word + "%"))
-        if region:
-            sql = sql + " AND addresses.region = ?"
-            args.append(region)
-        rows = con.execute(sql + " LIMIT 2000", args).fetchall()
-    except Exception:
-        return {}
-
-    leads = {}
-    intl = address.get("country_code") != "us"
-    for pid, name, street, city, reg, site, phone, email, socials in rows:
-        if not name:
-            continue
-        site = (site or "").strip()
-        if site and not site.startswith("http"):
-            site = "https://" + site
-        dom = normalize_domain(site)
-        if dom and any(b in dom for b in NON_BIZ):
-            continue
-        s_list = list(socials) if socials is not None else list()
-        fb = next((clean_social_url(u, "FB") for u in s_list if "facebook" in u.lower() or "fb.com" in u.lower()), "")
-        ig = next((clean_social_url(u, "IG") for u in s_list if "instagram" in u.lower()), "")
-        li = next((clean_social_url(u, "LI") for u in s_list if "linkedin" in u.lower()), "")
-        key = dom or f"ov_{pid}"
-        leads[key] = dict([
-            ("Business Name", name.strip()), ("Location", ", ".join(x for x in (street, city, reg) if x)),
-            ("Website", site), ("Seed Phone", phone or ""), ("Seed Email", email or ""),
-            ("Seed FB", fb), ("Seed IG", ig), ("Seed LI", li), ("Leaders", list()), ("Intl", intl)
-        ])
-    return leads
-
-def search_live_web(niche: str, terms: list, hubs: list, has_loc: bool, region_lbl: str):
-    leads = {}
-    if DDGS is None:
-        return leads
-
-    queries = list()
-    loc_tag = region_lbl if has_loc else "USA"
-    for t in terms[:4]:
-        queries.extend((
-            f'"{t}" {loc_tag} contact email',
-            f'"{t}" {loc_tag} site:{LI_CO.rstrip("/")}',
-            f'"{t}" {loc_tag} site:{FB_DOM.rstrip("/")}',
-            f'"{t}" {loc_tag} site:{IG_DOM.rstrip("/")}',
-            f'"{t}" {loc_tag} Owner OR Founder OR CEO OR Director site:{LI_IN.rstrip("/")}'
-        ))
-    for h in hubs[:16]:
-        queries.extend((
-            f'{niche} in {h}',
-            f'{niche} {h} site:{IG_DOM.rstrip("/")} OR site:{FB_DOM.rstrip("/")} OR site:{LI_CO.rstrip("/")}'
-        ))
-
-    unique_qs = list(dict.fromkeys(queries))
-    random.shuffle(unique_qs)
-
-    def worker(qs):
-        out = {}
-        try:
-            with DDGS() as ddgs:
-                for it in ddgs.text(qs, max_results=35):
-                    href = it.get("href", "").strip()
-                    title = it.get("title", "").strip()
-                    body = it.get("body", "").strip()
-                    if not href.startswith("http"):
-                        continue
-                    pw = urlparse(href)
-                    dom = pw.netloc.lower().replace("www.", "")
-                    ct = re.split(r"\s[\|\-\–\:]\s", title).pop(0).strip()
-                    low = href.lower()
-                    em = re.findall(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", body)
-                    ph = re.findall(r"(?:\+?1[\s\-.]?)?\(?[2-9]\d{2}\)?[\s\-.]?[2-9]\d{2}[\s\-.]?\d{4}", body)
-                    seed_em = next(iter(em), "")
-                    seed_ph = next(iter(ph), "")
-
-                    if LI_IN in low:
-                        pts = list(x for x in re.split(r"\s[\|\-\–]\s", title) if x.strip().lower() != "linkedin")
-                        slug = href.split(LI_IN).pop().strip("/").split("/").pop(0)
-                        p_name = pts.pop(0).strip()[:50] if pts else "Profile Listed"
-                        p_role = pts.pop(0).strip()[:55] if pts else "Executive / Director"
-                        b_name = pts.pop(0).strip()[:65] if pts else f"{niche.title()} Group"
-                        out[f"p_{slug.lower()}"] = dict([
-                            ("Business Name", b_name), ("Location", region_lbl), ("Website", ""),
-                            ("Seed Phone", seed_ph), ("Seed Email", seed_em), ("Seed FB", ""),
-                            ("Seed IG", ""), ("Seed LI", ""),
-                            ("Leaders", list(((p_name, p_role, href.split("?").pop(0).rstrip("/")),)))
-                        ])
-                    elif LI_CO in low:
-                        clean_li = clean_social_url(href, "LI")
-                        if clean_li:
-                            slug = clean_li.split(LI_CO).pop().strip("/").split("/").pop(0)
-                            out[f"li_{slug.lower()}"] = dict([
-                                ("Business Name", (ct or slug.replace("-", " ").title())[:65]),
-                                ("Location", region_lbl), ("Website", ""), ("Seed Phone", seed_ph),
-                                ("Seed Email", seed_em), ("Seed FB", ""), ("Seed IG", ""),
-                                ("Seed LI", clean_li), ("Leaders", list())
-                            ])
-                    elif FB_DOM in low or "https://fb.com" in low:
-                        clean_fb = clean_social_url(href, "FB")
-                        if clean_fb:
-                            part = urlparse(clean_fb).path.strip("/").split("/").pop(0)
-                            if len(part) > 2:
-                                out[f"fb_{part.lower()}"] = dict([
-                                    ("Business Name", (ct or part.title())[:65]),
-                                    ("Location", region_lbl), ("Website", ""), ("Seed Phone", seed_ph),
-                                    ("Seed Email", seed_em), ("Seed FB", clean_fb), ("Seed IG", ""),
-                                    ("Seed LI", ""), ("Leaders", list())
-                                ])
-                    elif IG_DOM in low:
-                        clean_ig = clean_social_url(href, "IG")
-                        if clean_ig:
-                            part = urlparse(clean_ig).path.strip("/").split("/").pop(0)
-                            if len(part) > 2:
-                                out[f"ig_{part.lower()}"] = dict([
-                                    ("Business Name", (ct or part.title())[:65]),
-                                    ("Location", region_lbl), ("Website", ""), ("Seed Phone", seed_ph),
-                                    ("Seed Email", seed_em), ("Seed FB", ""), ("Seed IG", clean_ig),
-                                    ("Seed LI", ""), ("Leaders", list())
-                                ])
-                    elif dom and "." in dom and not any(b in dom for b in NON_BIZ):
-                        out[dom] = dict([
-                            ("Business Name", ct if 2 <= len(ct) <= 65 else dom.split(".").pop(0).replace("-", " ").title()),
-                            ("Location", region_lbl), ("Website", f"{pw.scheme}://{pw.netloc}"),
-                            ("Seed Phone", seed_ph), ("Seed Email", seed_em),
-                            ("Seed FB", ""), ("Seed IG", ""), ("Seed LI", ""), ("Leaders", list())
-                        ])
-        except Exception:
-            pass
-        return out
-
-    with ThreadPoolExecutor(max_workers=12) as ex:
-        for fut in as_completed(list(ex.submit(worker, q) for q in unique_qs[:36])):
-            for k, v in fut.result().items():
-                if k not in leads:
-                    leads[k] = v
-                else:
-                    for f in ("Website", "Seed Phone", "Seed Email", "Seed FB", "Seed IG", "Seed LI"):
-                        if v.get(f) and not leads[k].get(f):
-                            leads[k][f] = v[f]
-                    if v.get("Leaders"):
-                        leads[k]["Leaders"].extend(v["Leaders"])
-    return leads
-
-def search_osm(niche: str, hubs: list):
-    leads = {}
-    stops = {"in", "the", "and", "for", "of", "services", "service", "agency", "agencies", "company", "companies", "solutions", "group", "inc", "llc", "usa"}
-    kws = list(w.lower() for w in re.findall(r"\w+", niche) if len(w) > 2 and w.lower() not in stops)
-
-    def worker(idx_hub):
-        idx, hub = idx_hub
-        out = {}
-        try:
-            city = hub.split(",").pop(0).strip()
-            geo = requests.get(
-                METEO_URL,
-                params={"name": city, "count": 1, "language": "en", "format": "json"},
-                timeout=4
-            ).json()
-            results_list = geo.get("results") or list()
-            if not results_list:
-                return out
-            first_geo = next(iter(results_list))
-            lat, lon = first_geo["latitude"], first_geo["longitude"]
-            oq = (
-                f'[out:json][timeout:15];('
-                f'nwr(around:35000,{lat},{lon})["name"]["website"];'
-                f'nwr(around:35000,{lat},{lon})["name"]["contact:website"];'
-                f'nwr(around:35000,{lat},{lon})["name"]["contact:facebook"];'
-                f'nwr(around:35000,{lat},{lon})["name"]["contact:instagram"];'
-                f'nwr(around:35000,{lat},{lon})["name"]["phone"];'
-                f');out center 900;'
-            )
-            res = requests.post(OVERPASS_URLS[idx % 2], data={"data": oq}, timeout=16).json()
-            for el in res.get("elements", list()):
-                t = el.get("tags", {})
-                name = t.get("name", "").strip()
-                if not name:
-                    continue
-                if kws and not any(k in " ".join(str(v).lower() for v in t.values()) for k in kws):
-                    continue
-                site = t.get("website") or t.get("contact:website") or t.get("url") or ""
-                if site and not site.startswith("http"):
-                    site = "https://" + site
-                dom = normalize_domain(site)
-                if dom and any(b in dom for b in NON_BIZ):
-                    continue
-                addr = ", ".join(x for x in (t.get("addr:street"), t.get("addr:city") or city, t.get("addr:state")) if x)
-                out[dom or f"osm_{el.get('id')}"] = dict([
-                    ("Business Name", name), ("Location", addr or hub), ("Website", site),
-                    ("Seed Phone", t.get("phone") or t.get("contact:phone") or ""),
-                    ("Seed Email", t.get("email") or t.get("contact:email") or ""),
-                    ("Seed FB", clean_social_url(t.get("contact:facebook") or t.get("facebook") or "", "FB")),
-                    ("Seed IG", clean_social_url(t.get("contact:instagram") or t.get("instagram") or "", "IG")),
-                    ("Seed LI", clean_social_url(t.get("contact:linkedin") or t.get("linkedin") or "", "LI")),
-                    ("Leaders", list())
-                ])
-        except Exception:
-            pass
-        return out
-
-    with ThreadPoolExecutor(max_workers=10) as ex:
-        for fut in as_completed(list(ex.submit(worker, (i, h)) for i, h in enumerate(hubs[:20]))):
-            leads.update(fut.result())
-    return leads
 
