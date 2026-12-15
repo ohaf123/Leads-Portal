@@ -18,8 +18,7 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-@import url('https://googleapis.com');
-.stApp { background:#E9E8E4; color:#1E2328; font-family:'IBM Plex Sans',sans-serif; }
+@import url('https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=IBM+Plex+Sans:wght@400;600&display=swap');.stApp { background:#E9E8E4; color:#1E2328; font-family:'IBM Plex Sans',sans-serif; }
 h1,h2,h3 { font-family:'Big Shoulders Display',sans-serif !important; color:#1E2328; }
 .quarry { position:relative; overflow:hidden; background:#1E2328; border-radius:6px; padding:30px 34px; margin-bottom:20px; border-bottom:10px solid #F2B705; }
 .quarry h1 { color:#F2B705 !important; font-size:clamp(2.8rem,7vw,5rem); line-height:.95; margin:0; }
@@ -72,8 +71,7 @@ with st.sidebar:
         "Apps Script Web App URL",
         value=st.session_state.gsheet_webhook,
         type="password",
-        placeholder="https://google.com"
-    )
+placeholder="https://script.google.com/macros/s/.../exec"    )
 
 c_head, c_out = st.columns([6, 1])
 with c_head:
