@@ -250,7 +250,7 @@ def enrich_lead(lead: dict, use_social_fallback: bool = True):
     ])
     leaders = list(lead.get("Leaders", list()))
 
-        if base:
+    if base:
         hdrs = get_headers()
         visited = set()
         pages_to_check = list((base.rstrip("/"),)) + list(
