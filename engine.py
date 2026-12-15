@@ -228,3 +228,67 @@ def enrich_lead(lead: dict, use_social_fallback: bool = True):
         (list((lead["Seed Phone"],)) if lead.get("Seed Phone") else list())
         + re.findall(r'href=["\']tel:([^"\']+)["\']', html, re.I)
         + re.findall(r"(?:\+?1[\s\-.]?)?\(?[2-9]\d{2}\)?[\s\-.]?[2-9]\d{2}[\s\-.]?\d{4}", txt)
+    )
+    phones = list()
+    seen_p = set()
+    for m in raw_p:
+        d = re.sub(r"\D", "", m)
+        if len(d) == 11 and d.startswith("1"):
+            d = d[1:]
+        if len(d) == 10 and len(set(d)) > 2 and d not in seen_p:
+            seen_p.add(d)
+            phones.append(f"({d[:3]}) {d[3:6]}-{d[6:]}")
+
+    norm_txt = re.sub(r"\s*(?:\[at\]|\(at\)|\s+at\s+)\s*", "@", txt, flags=re.I)
+    norm_txt = re.sub(r"\s*(?:\[dot\]|\(dot\))\s*", ".", norm_txt, flags=re.I)
+
+    emails = list()
+    seen_e = set()
+    if lead.get("Seed Email") and "@" in lead["Seed Email"]:
+        se = lead["Seed Email"].lower().strip()
+        seen_e.add(se)
+        emails.append(se)
+
+    mailto_hits = re.findall(r"mailto:([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})", html, re.I)
+    all_em_hits = mailto_hits + re.findall(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", norm_txt + " " + html)
+
+    for em in all_em_hits:
+        el = em.lower().strip().rstrip(".")
+        if (
+            el not in seen_e
+            and not any(el.endswith(x) for x in (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js"))
+            and not any(b in el for b in ("example.com", "sentry.io", "wixpress.com", "@2x", "@3x", "domain.com", "email.com", "facebook.com"))
+            and len(el) <= 65
+        ):
+            seen_e.add(el)
+            emails.append(el)
+
+    if not emails and soc["FB"]:
+        fb_em, fb_ph = scrape_facebook_about_email(soc["FB"])
+        if fb_em:
+            emails.append(fb_em)
+        if not phones and fb_ph:
+            phones.append(fb_ph)
+
+    social_count = sum(bool(v) for v in (soc["LI"], soc["FB"], soc["IG"], soc["TH"]))
+
+    return dict([
+        ("Business Name", lead["Business Name"]),
+        ("Primary Decision-Maker", p1_name),
+        ("Role / Responsibility", p1_role),
+        ("Personal LinkedIn", p1_li),
+        ("Alt Decision-Maker", p2_str),
+        ("Location", lead.get("Location", "")),
+        ("Website", base or "Not Listed"),
+        ("Phone Number", next(iter(phones), "Not Found")),
+        ("Alt Phone", ", ".join(phones[1:3]) if len(phones) > 1 else "None"),
+        ("Public Email", next(iter(emails), "Not Found")),
+        ("Alt Email", ", ".join(emails[1:3]) if len(emails) > 1 else "None"),
+        ("Company LinkedIn", soc["LI"] or "Not Found"),
+        ("Facebook", soc["FB"] or "Not Found"),
+        ("Instagram", soc["IG"] or "Not Found"),
+        ("Threads", soc["TH"] or "Not Found"),
+        ("Social Count", social_count),
+        ("Has Social", bool(social_count > 0 or p1_li != "Not Found"))
+    ])
+
