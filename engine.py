@@ -23,11 +23,11 @@ NON_BIZ = (
     "goodfirms.co", "upcity.com", "expertise.com", "healthgrades.com", "zocdoc.com", "chamberofcommerce.com"
 )
 
-USER_AGENTS = [
+USER_AGENTS = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-]
+)
 
 ROLE_PATTERN = (
     r"(Owner|Co-Founder|Founder|Chief Executive Officer|CEO|President|Managing Director|"
@@ -44,19 +44,19 @@ BAD_NAME_WORDS = {"our ", "the ", "meet ", "about ", "contact ", "home ", "read 
 OVERTURE_PATH = "s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/*"
 
 OSM_CATEGORIES = {
-    "real estate": [("office", "estate_agent")], "realtor": [("office", "estate_agent")],
-    "restaurant": [("amenity", "restaurant")], "cafe": [("amenity", "cafe")], "bakery": [("shop", "bakery")],
-    "dental": [("amenity", "dentist")], "dentist": [("amenity", "dentist")], "clinic": [("amenity", "clinic")],
-    "pharmacy": [("amenity", "pharmacy")], "hospital": [("amenity", "hospital")],
-    "lawyer": [("office", "lawyer")], "law": [("office", "lawyer")], "account": [("office", "accountant")],
-    "insurance": [("office", "insurance")], "software": [("office", "it")], "it": [("office", "it")],
-    "marketing": [("office", "advertising_agency"), ("office", "company")],
-    "agency": [("office", "advertising_agency"), ("office", "employment_agency"), ("office", "company")],
-    "roofing": [("craft", "roofer")], "plumb": [("craft", "plumber")], "electric": [("craft", "electrician")],
-    "construction": [("office", "construction_company"), ("craft", "builder")],
-    "salon": [("shop", "hairdresser"), ("shop", "beauty")], "gym": [("leisure", "fitness_centre")],
-    "hotel": [("tourism", "hotel")], "school": [("amenity", "school")], "car dealer": [("shop", "car")],
-    "car repair": [("shop", "car_repair")], "bank": [("amenity", "bank")], "travel": [("shop", "travel_agency")]
+    "real estate": (("office", "estate_agent"),), "realtor": (("office", "estate_agent"),),
+    "restaurant": (("amenity", "restaurant"),), "cafe": (("amenity", "cafe"),), "bakery": (("shop", "bakery"),),
+    "dental": (("amenity", "dentist"),), "dentist": (("amenity", "dentist"),), "clinic": (("amenity", "clinic"),),
+    "pharmacy": (("amenity", "pharmacy"),), "hospital": (("amenity", "hospital"),),
+    "lawyer": (("office", "lawyer"),), "law": (("office", "lawyer"),), "account": (("office", "accountant"),),
+    "insurance": (("office", "insurance"),), "software": (("office", "it"),), "it": (("office", "it"),),
+    "marketing": (("office", "advertising_agency"), ("office", "company")),
+    "agency": (("office", "advertising_agency"), ("office", "employment_agency"), ("office", "company")),
+    "roofing": (("craft", "roofer"),), "plumb": (("craft", "plumber"),), "electric": (("craft", "electrician"),),
+    "construction": (("office", "construction_company"), ("craft", "builder")),
+    "salon": (("shop", "hairdresser"), ("shop", "beauty")), "gym": (("leisure", "fitness_centre"),),
+    "hotel": (("tourism", "hotel"),), "school": (("amenity", "school"),), "car dealer": (("shop", "car"),),
+    "car repair": (("shop", "car_repair"),), "bank": (("amenity", "bank"),), "travel": (("shop", "travel_agency"),)
 }
 
 
@@ -79,7 +79,7 @@ def normalize_domain(url: str) -> str:
 def clean_social_url(url: str, platform: str) -> str:
     if not url:
         return ""
-    u = url.strip().split("?")[0].split("#")[0].rstrip("/")
+    u = url.strip().split("?").pop(0).split("#").pop(0).rstrip("/")
     lu = u.lower()
     junk = (
         "/sharer", "/share", "/intent/", "/plugins/", "/tr?", "dialog/share",
@@ -88,13 +88,13 @@ def clean_social_url(url: str, platform: str) -> str:
     if any(j in lu for j in junk):
         return ""
     if platform == "LI":
-        if ("https://linkedin.com" in lu or "https://linkedin.com" in lu) and not lu.endswith(("linkedin.com", "/company", "/in")):
+        if ("linkedin.com/company/" in lu or "linkedin.com/in/" in lu) and not lu.endswith(("linkedin.com", "/company", "/in")):
             return u
     elif platform == "FB":
-        if ("https://facebook.com" in lu or "https://fb.com" in lu) and not lu.endswith(("facebook.com", "fb.com")):
+        if ("facebook.com/" in lu or "fb.com/" in lu) and not lu.endswith(("facebook.com", "fb.com")):
             return u
     elif platform == "IG":
-        if "https://instagram.com" in lu and not lu.endswith(("instagram.com", "/explore", "/accounts")):
+        if "instagram.com/" in lu and not lu.endswith(("instagram.com", "/explore", "/accounts")):
             return u
     elif platform == "TH":
         if "threads.net/" in lu and not lu.endswith("threads.net"):
@@ -109,15 +109,15 @@ def parse_query(
 ):
     q = raw_q.strip()
     ql = q.lower()
-    terms = [q] if q else []
+    terms = list((q,)) if q else list()
 
     if sector_choice in NAICS_SECTORS:
-        sub_terms = NAICS_SECTORS[sector_choice]
-        terms = [f"{q} {t}".strip() for t in sub_terms[:4]] if q else list(sub_terms)
+        sub_terms = NAICS_SECTORS.get(sector_choice, ())
+        terms = list(f"{q} {t}".strip() for t in sub_terms[:4]) if q else list(sub_terms)
 
     matched_state = None
     if state_choice and state_choice != "All U.S. States (Nationwide)":
-        st_lower = state_choice.split("(")[0].strip().lower()
+        st_lower = state_choice.split("(").pop(0).strip().lower()
         if st_lower in USA_STATE_HUBS:
             matched_state = st_lower
 
@@ -132,46 +132,47 @@ def parse_query(
         q = re.sub(r"\b(in|near|around|across)?\s*(usa|united states)\b", "", q, flags=re.I).strip(" ,-")
         hubs = list(DEFAULT_TOP_HUBS)
         random.shuffle(hubs)
-        niche = q or (terms[0] if terms else "business")
-        return niche, terms or [niche], hubs[:20], "USA Nationwide", "US", False
+        niche = q or (next(iter(terms), "business"))
+        return niche, terms or list((niche,)), hubs[:20], "USA Nationwide", "US", False
 
     if matched_state:
         hubs = USA_STATE_HUBS.get(matched_state, DEFAULT_TOP_HUBS)
         region_lbl = matched_state.title()
         st_code = US_STATES_MAP.get(matched_state, "US")
-        niche = q or (terms[0] if terms else "business")
-        return niche, terms or [niche], hubs, region_lbl, st_code, True
+        niche = q or (next(iter(terms), "business"))
+        return niche, terms or list((niche,)), hubs, region_lbl, st_code, True
 
     parts = re.split(r"\b(?:in|near|around)\b", q, maxsplit=1, flags=re.I)
-    if len(parts) == 2 and parts[1].strip():
-        niche = parts[0].strip() or (terms[0] if terms else "business")
-        city_str = parts[1].strip()
-        return niche, terms or [niche], [city_str], city_str, "US", True
+    if len(parts) == 2 and parts.pop().strip():
+        parts2 = re.split(r"\b(?:in|near|around)\b", q, maxsplit=1, flags=re.I)
+        niche = parts2.pop(0).strip() or (next(iter(terms), "business"))
+        city_str = parts2.pop(0).strip()
+        return niche, terms or list((niche,)), list((city_str,)), city_str, "US", True
 
     hubs = list(DEFAULT_TOP_HUBS)
     random.shuffle(hubs)
-    niche = q or (terms[0] if terms else "business")
-    return niche, terms or [niche], hubs[:18], "USA Nationwide", "US", False
+    niche = q or (next(iter(terms), "business"))
+    return niche, terms or list((niche,)), hubs[:18], "USA Nationwide", "US", False
 
 
 def find_place(query: str, region_lbl: str = ""):
     parts = re.split(r"\b(?:in|near|around)\b", query, maxsplit=1, flags=re.IGNORECASE)
-    loc_q = parts[1].strip() if (len(parts) == 2 and parts[1].strip()) else (
+    loc_q = parts.pop(1).strip() if len(parts) == 2 else (
         f"{region_lbl}, USA" if region_lbl and region_lbl != "USA Nationwide" else ""
     )
     if not loc_q:
         return None
     try:
         hits = requests.get(
-            "https://openstreetmap.org",
+            "https://nominatim.openstreetmap.org/search",
             params={"q": loc_q, "format": "json", "limit": 1, "addressdetails": 1},
             headers={"User-Agent": "QuarryLeadEngine/2.0"},
             timeout=8
         ).json()
         if not hits:
             return None
-        hit = hits[0]
-        raw_niche = parts[0] if len(parts) == 2 else re.sub(re.escape(region_lbl), "", query, flags=re.I)
+        hit = next(iter(hits))
+        raw_niche = parts.pop(0) if parts else re.sub(re.escape(region_lbl), "", query, flags=re.I)
         niche = re.sub(r"\b(busin\w*|compan\w*|agenc\w*|services?|firms?)\b", "", raw_niche, flags=re.IGNORECASE)
         hit["niche"] = " ".join(niche.lower().split()) or raw_niche.strip().lower()
         return hit
@@ -196,7 +197,7 @@ def search_overture(place: dict):
     address = place.get("address", {})
     region = ""
     if address.get("country_code") == "us" and place.get("addresstype") == "state":
-        region = address.get("ISO3166-2-lvl4", "").split("-")[-1]
+        region = address.get("ISO3166-2-lvl4", "").split("-").pop()
 
     try:
         import duckdb
@@ -210,13 +211,3 @@ def search_overture(place: dict):
             WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ?
               AND (taxonomy.primary ILIKE ? OR basic_category ILIKE ? OR names.primary ILIKE ?)
         """
-        like = "%" + word.replace(" ", "_") + "%"
-        args = [west, east, south, north, like, like, "%" + word + "%"]
-        if region:
-            sql += " AND addresses[1].region = ?"
-            args.append(region)
-        rows = con.execute(sql + " LIMIT 2000", args).fetchall()
-    except Exception:
-        return {}
-
-    leads = {}
