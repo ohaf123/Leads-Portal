@@ -228,4 +228,123 @@ if search_clicked and (query.strip() or sector_choice != "All / Single Keyword S
         ),
         reverse=True
     )
+scan_cap = min(len(scored), max(max_leads, 1200) if (require_social or require_email) else max_leads)
+    target_list = scored[:scan_cap]
 
+    if not target_list:
+        progress_bar.empty()
+        status_line.error("No businesses found for that query. Try a broader niche or select a specific state.")
+    else:
+        status_line.markdown(
+            f"🔥 **Step 2/2:** Found **{len(all_records):,}** businesses in **{time.time() - start_time:.1f}s**! "
+            f"Deep-crawling **{len(target_list):,}** profiles for emails & exact LinkedIn / Facebook / Instagram links..."
+        )
+        enriched = list()
+        workers = 45 if deep_social_search else 80
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(enrich_lead, item, deep_social_search): item for item in target_list}
+            total = len(target_list)
+            for idx, fut in enumerate(as_completed(futures), 1):
+                try:
+                    enriched.append(fut.result())
+                except Exception:
+                    pass
+
+                if idx % 25 == 0 or idx == total:
+                    progress_bar.progress(idx / total)
+                    status_line.markdown(
+                        f"⚡ **Enriching Contacts & Socials:** `{idx:,} / {total:,}` scanned (**{time.time() - start_time:.1f}s**)..."
+                    )
+                    temp_df = pd.DataFrame(enriched)
+                    if require_social and not temp_df.empty:
+                        temp_df = temp_df.loc[temp_df["Has Social"] == True]
+                    if require_email and not temp_df.empty:
+                        temp_df = temp_df.loc[temp_df["Public Email"] != "Not Found"]
+                    if not temp_df.empty:
+                        preview_cols = list(("Business Name", "Location", "Website", "Public Email", "Company LinkedIn", "Facebook", "Instagram"))
+                        live_preview.dataframe(
+                            temp_df.loc[:, preview_cols].head(15),
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+        elapsed = time.time() - start_time
+        raw_df = pd.DataFrame(enriched)
+        if not raw_df.empty:
+            raw_df = raw_df.sort_values(by=list(("Social Count", "Public Email")), ascending=list((False, True)))
+        st.session_state.leads_df = raw_df
+
+        progress_bar.empty()
+        live_preview.empty()
+        status_line.success(f"✅ **Search Complete in {elapsed:.1f}s!** Scanned **{len(enriched):,}** businesses.")
+
+if not st.session_state.leads_df.empty:
+    raw_df = st.session_state.leads_df
+    df = raw_df.copy()
+
+    def get_dedup_key(row):
+        site = str(row["Website"]).strip().lower()
+        if site and site != "not listed" and site.startswith("http"):
+            return urlparse(site).netloc.replace("www.", "")
+        return re.sub(r"\W+", "", str(row["Business Name"]).lower())
+
+    df["_dedup"] = df.apply(get_dedup_key, axis=1)
+    df = df.drop_duplicates(subset=list(("_dedup",)), keep="first").drop(columns=list(("_dedup",)))
+
+    if require_social:
+        df = df.loc[df["Has Social"] == True]
+    if require_email:
+        df = df.loc[df["Public Email"] != "Not Found"]
+
+    df = df.head(max_leads)
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Unique Businesses", f"{len(df):,}")
+    m2.metric("With Socials (≥1)", f"{len(df.loc[df['Has Social'] == True]):,}")
+    m3.metric("With 2+ Socials", f"{len(df.loc[df['Social Count'] >= 2]):,}")
+    m4.metric("With Public Emails", f"{len(df.loc[df['Public Email'] != 'Not Found']):,}")
+    m5.metric("Total Pool Scanned", f"{len(raw_df):,}")
+
+    search_within = st.text_input("🔎 Instant Filter (company, city, email, or social):", placeholder="Type to filter...")
+    if search_within.strip():
+        mask = df.apply(lambda r: search_within.lower() in " ".join(r.astype(str)).lower(), axis=1)
+        df = df.loc[mask]
+
+    display_cols = list((
+        "Business Name", "Location", "Website", "Phone Number", "Public Email",
+        "Company LinkedIn", "Facebook", "Instagram", "Primary Decision-Maker",
+        "Role / Responsibility", "Personal LinkedIn", "Alt Phone", "Alt Email", "Threads"
+    ))
+
+    c_dl, c_gs = st.columns(2)
+    with c_dl:
+        st.download_button(
+            label=f"📥 Download Verified Leads CSV ({len(df):,} Businesses)",
+            data=df.loc[:, display_cols].to_csv(index=False).encode("utf-8"),
+            file_name="quarry_verified_leads.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+    with c_gs:
+        if st.button("☁️ Sync Filtered Leads to Google Sheets", use_container_width=True):
+            if not st.session_state.gsheet_webhook.strip():
+                st.error("Open the sidebar (`>`) and paste your Apps Script Web App URL first.")
+            else:
+                res = sync_leads_to_google_sheets(df.loc[:, display_cols], query.strip(), st.session_state.current_user)
+                if res and res.get("ok"):
+                    st.success(f"☁️ Synced **{res['added']:,} new unique leads** to Google Sheets!")
+                else:
+                    st.error(f"Sync failed: {res.get('error') if res else 'Unknown error'}")
+
+    st.dataframe(
+        df.loc[:, display_cols],
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Website": st.column_config.LinkColumn("Website"),
+            "Company LinkedIn": st.column_config.LinkColumn("Company LinkedIn"),
+            "Facebook": st.column_config.LinkColumn("Facebook"),
+            "Instagram": st.column_config.LinkColumn("Instagram"),
+            "Personal LinkedIn": st.column_config.LinkColumn("Personal LinkedIn"),
+            "Threads": st.column_config.LinkColumn("Threads")
+        }
