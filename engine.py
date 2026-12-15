@@ -1,7 +1,6 @@
 import re
-import json
 import random
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 import streamlit as st
@@ -12,9 +11,6 @@ try:
 except ImportError:
     DDGS = None
 
-# ==========================================
-# ALL 20 NAICS SECTORS & QUERY EXPANSION
-# ==========================================
 NAICS_EXPANSIONS = {
     "agriculture": ["crop farming", "livestock farm", "greenhouse nursery", "commercial fishing", "timber forestry"],
     "mining": ["oil and gas drilling", "stone quarrying", "mineral extraction", "mining company"],
@@ -173,3 +169,6 @@ def source_overture(place: dict):
         return {}
     s, n, w, e = (float(v) for v in place["boundingbox"])
     addr = place.get("address", {})
+    reg = addr.get("ISO3166-2-lvl4", "").split("-")[-1] if (addr.get("country_code") == "us" and place.get("addresstype") == "state") else ""
+    try:
+        rows = overture_rows(word, s, n, w, e, reg)
