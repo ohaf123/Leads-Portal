@@ -8,9 +8,6 @@ import streamlit as st
 from geo_naics import NAICS_SECTORS, US_STATES_MAP
 from engine import parse_query, discover_all_businesses, enrich_lead
 
-# ==========================================
-# PAGE CONFIGURATION & THEME
-# ==========================================
 st.set_page_config(
     page_title="QUARRY",
     page_icon="⛏️",
@@ -49,9 +46,6 @@ def hero():
     )
 
 
-# ==========================================
-# AUTHENTICATION
-# ==========================================
 try:
     _ = "users" in st.secrets
     HAS_SECRETS = True
@@ -98,9 +92,6 @@ if not st.session_state.authenticated:
     st.stop()
 
 
-# ==========================================
-# GOOGLE SHEETS SYNC
-# ==========================================
 APPS_SCRIPT_CODE = r"""function doPost(e) {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
   var payload = JSON.parse(e.postData.contents);
@@ -146,9 +137,6 @@ def sync_leads_to_google_sheets(df_to_sync: pd.DataFrame, query_text: str, user_
         return {"ok": False, "error": str(exc)}
 
 
-# ==========================================
-# SIDEBAR & HEADER
-# ==========================================
 with st.sidebar:
     st.markdown(f"**👤 Signed in as:** `{st.session_state.current_user}`")
     if st.button("🚪 Logout", key="sidebar_logout_btn", use_container_width=True):
@@ -180,10 +168,7 @@ with logout_col:
         st.rerun()
 
 
-# ==========================================
-# MAIN SEARCH INTERFACE
-# ==========================================
-col1, col2, col3 = st.columns([3.0, 1.5, 1.2])
+col1, col2, col3 = st.columns([3.2, 1.5, 1.3])
 with col1:
     query = st.text_input(
         "Search keyword or niche",
@@ -202,7 +187,7 @@ with col3:
         label_visibility="collapsed"
     )
 
-f1, f2, f3, f4 = st.columns([2.2, 1.8, 1.5, 1.5])
+f1, f2, f3, f4 = st.columns([2.2, 1.4, 1.2, 1.4])
 with f1:
     sector_options = ["All / Single Keyword Search"] + list(NAICS_SECTORS.keys())
     sector_choice = st.selectbox("Industry Sector (Optional)", sector_options, label_visibility="collapsed")
@@ -211,6 +196,30 @@ with f2:
 with f3:
     require_email = st.checkbox("📧 Must have Public Email", value=False)
 with f4:
-    deep_social_search = st.checkbox("🔍 Deep Social Lookup (Slower, +30% socials)", value=True)
+    deep_social_search = st.checkbox("🔍 Deep Social Lookup (+30% socials)", value=True)
 
 search_clicked = st.button("🚀 Search Businesses", type="primary", use_container_width=True)
+
+if search_clicked and (query.strip() or sector_choice != "All / Single Keyword Search"):
+    start_time = time.time()
+    st.session_state.last_sync_summary = None
+    st.session_state.leads_df = pd.DataFrame()
+
+    niche, terms, hubs, region_lbl, st_code, has_loc = parse_query(query, sector_choice, state_choice)
+
+    status_line = st.empty()
+    progress_bar = st.progress(0)
+    live_preview = st.empty()
+
+    status_line.markdown(
+        f"⚡ **Step 1/2:** Querying 5 live indexes across **{len(hubs)} hubs** for **{niche}** in **{region_lbl}**..."
+    )
+
+    discovered = discover_all_businesses(niche, terms, hubs, has_loc, region_lbl)
+    all_records = list(discovered.values())
+
+    scored = sorted(
+        all_records,
+        key=lambda r: (
+            bool(r.get("Website")),
+            bool(r.get("Seed LI") or r.get("Seed FB") or r.get("Seed IG")),
