@@ -91,7 +91,7 @@ def clean_social_url(url: str, platform: str) -> str:
         if ("https://linkedin.com" in lu or "https://linkedin.com" in lu) and not lu.endswith(("linkedin.com", "/company", "/in")):
             return u
     elif platform == "FB":
-        if ("https://facebook.com" in lu or "https://fb.com" in lu) and not lu.endswith(("facebook.com", "fb.com", "https://facebook.com")):
+        if ("https://facebook.com" in lu or "https://fb.com" in lu) and not lu.endswith(("facebook.com", "fb.com")):
             return u
     elif platform == "IG":
         if "https://instagram.com" in lu and not lu.endswith(("instagram.com", "/explore", "/accounts")):
@@ -154,9 +154,6 @@ def parse_query(
     return niche, terms or [niche], hubs[:18], "USA Nationwide", "US", False
 
 
-# ==========================================
-# SOURCE 1: GEOCODE PLACE FOR WORLDWIDE / OVERTURE
-# ==========================================
 def find_place(query: str, region_lbl: str = ""):
     parts = re.split(r"\b(?:in|near|around)\b", query, maxsplit=1, flags=re.IGNORECASE)
     loc_q = parts[1].strip() if (len(parts) == 2 and parts[1].strip()) else (
@@ -182,9 +179,6 @@ def find_place(query: str, region_lbl: str = ""):
         return None
 
 
-# ==========================================
-# SOURCE 2: OVERTURE MAPS (OPEN PLACES PARQUET)
-# ==========================================
 def search_overture(place: dict):
     if not place or "boundingbox" not in place:
         return {}
@@ -216,3 +210,13 @@ def search_overture(place: dict):
             WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ?
               AND (taxonomy.primary ILIKE ? OR basic_category ILIKE ? OR names.primary ILIKE ?)
         """
+        like = "%" + word.replace(" ", "_") + "%"
+        args = [west, east, south, north, like, like, "%" + word + "%"]
+        if region:
+            sql += " AND addresses[1].region = ?"
+            args.append(region)
+        rows = con.execute(sql + " LIMIT 2000", args).fetchall()
+    except Exception:
+        return {}
+
+    leads = {}
