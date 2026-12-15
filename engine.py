@@ -1,32 +1,17 @@
 import re
-import json
 import random
 from urllib.parse import urlparse, urljoin
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from bs4 import BeautifulSoup
-from geo_naics import NAICS_SECTORS, US_STATES_MAP, USA_STATE_HUBS, DEFAULT_TOP_HUBS
-
-try:
-    from ddgs import DDGS
-except ImportError:
-    DDGS = None
-
-NON_BIZ = (
-    "zoominfo.com", "apollo.io", "lusha.com", "linkedin.com", "facebook.com", "instagram.com",
-    "twitter.com", "x.com", "threads.net", "youtube.com", "tiktok.com", "pinterest.com",
-    "wikipedia.org", "reddit.com", "quora.com", "google.com", "bing.com", "yahoo.com",
-    "duckduckgo.com", "yelp.com", "yellowpages.com", "clutch.co", "bbb.org", "tripadvisor.com",
-    "crunchbase.com", "dnb.com", "manta.com", "whitepages.com", "alignable.com", "bizapedia.com",
-    "care.com", "caring.com", "aplaceformom.com", "angi.com", "homeadvisor.com", "thumbtack.com",
-    "indeed.com", "glassdoor.com", "bloomberg.com", "forbes.com", "mapquest.com", "foursquare.com",
-    "goodfirms.co", "upcity.com", "expertise.com", "healthgrades.com", "zocdoc.com", "chamberofcommerce.com"
+from discovery import (
+    DDGS, clean_social_url, parse_query, find_place,
+    search_overture, search_live_web, search_osm
 )
 
 USER_AGENTS = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
 ROLE_PATTERN = (
@@ -41,8 +26,6 @@ ROLE_BEFORE_PERSON = re.compile(
 )
 BAD_NAME_WORDS = {"our ", "the ", "meet ", "about ", "contact ", "home ", "read ", "view ", "click ", "learn "}
 
-OVERTURE_PATH = "s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/*"
-
 
 def get_headers():
     return {
@@ -52,179 +35,204 @@ def get_headers():
     }
 
 
-def normalize_domain(url: str) -> str:
-    if not url:
-        return ""
-    if not url.startswith("http"):
-        url = "https://" + url
-    return urlparse(url).netloc.lower().replace("www.", "").strip()
+def discover_all_businesses(niche: str, terms: list, hubs: list, has_loc: bool, region_lbl: str):
+    place = find_place(f"{niche} in {region_lbl}" if has_loc else niche, region_lbl)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_ov = pool.submit(search_overture, place)
+        f_web = pool.submit(search_live_web, niche, terms, hubs, has_loc, region_lbl)
+        f_osm = pool.submit(search_osm, niche, hubs)
+        ov_res = f_ov.result()
+        web_res = f_web.result()
+        osm_res = f_osm.result()
+
+    merged = {}
+    for source_dict in (ov_res, web_res, osm_res):
+        for k, v in source_dict.items():
+            if k not in merged:
+                merged[k] = v
+            else:
+                for field in ("Website", "Seed Phone", "Seed Email", "Seed FB", "Seed IG", "Seed LI"):
+                    if v.get(field) and not merged[k].get(field):
+                        merged[k][field] = v[field]
+                if v.get("Leaders"):
+                    merged[k].setdefault("Leaders", list()).extend(v["Leaders"])
+    return merged
 
 
-def clean_social_url(url: str, platform: str) -> str:
-    if not url:
-        return ""
-    u = url.strip().split("?").pop(0).split("#").pop(0).rstrip("/")
-    lu = u.lower()
-    junk = (
-        "/sharer", "/share", "/intent/", "/plugins/", "/tr?", "dialog/share",
-        "addtoany", "sharethis", "/groups/", "/events/", "/posts/", "/p/", "/reel/", "/watch"
-    )
-    if any(j in lu for j in junk):
-        return ""
-    if platform == "LI":
-        if ("linkedin.com/company/" in lu or "linkedin.com/in/" in lu) and not lu.endswith(("linkedin.com", "/company", "/in")):
-            return u
-    elif platform == "FB":
-        if ("facebook.com/" in lu or "fb.com/" in lu) and not lu.endswith(("facebook.com", "fb.com")):
-            return u
-    elif platform == "IG":
-        if "instagram.com/" in lu and not lu.endswith(("instagram.com", "/explore", "/accounts")):
-            return u
-    elif platform == "TH":
-        if "threads.net/" in lu and not lu.endswith("threads.net"):
-            return u
-    return ""
+def extract_leaders_from_page(text: str, soup: BeautifulSoup):
+    found = list()
+    seen = set()
+    for a in soup.find_all("a", href=True):
+        href = a["href"].strip()
+        if "linkedin.com/in/" in href.lower():
+            pli = href.split("?").pop(0).rstrip("/")
+            anchor = a.get_text(" ", strip=True)
+            name = anchor if (4 <= len(anchor) <= 40 and "linkedin" not in anchor.lower()) else ""
+            if pli not in seen:
+                seen.add(pli)
+                found.append((name, "Executive / Director", pli))
+
+    for m in PERSON_BEFORE_ROLE.finditer(text):
+        cand, role = m.group(1).strip(), m.group(2).strip()
+        if not any(b in cand.lower() for b in BAD_NAME_WORDS) and cand.lower() not in seen:
+            seen.add(cand.lower())
+            found.append((cand, role, ""))
+
+    for m in ROLE_BEFORE_PERSON.finditer(text):
+        role, cand = m.group(1).strip(), m.group(2).strip()
+        if not any(b in cand.lower() for b in BAD_NAME_WORDS) and cand.lower() not in seen:
+            seen.add(cand.lower())
+            found.append((cand, role, ""))
+    return found
 
 
-def parse_query(
-    raw_q: str,
-    sector_choice: str = "All / Single Keyword Search",
-    state_choice: str = "All U.S. States (Nationwide)"
-):
-    q = raw_q.strip()
-    ql = q.lower()
-    terms = list((q,)) if q else list()
-
-    if sector_choice in NAICS_SECTORS:
-        sub_terms = NAICS_SECTORS.get(sector_choice, ())
-        terms = list(f"{q} {t}".strip() for t in sub_terms[:4]) if q else list(sub_terms)
-
-    matched_state = None
-    if state_choice and state_choice != "All U.S. States (Nationwide)":
-        st_lower = state_choice.split("(").pop(0).strip().lower()
-        if st_lower in USA_STATE_HUBS:
-            matched_state = st_lower
-
-    if not matched_state:
-        for st_name in US_STATES_MAP:
-            if re.search(rf"\b{re.escape(st_name)}\b", ql):
-                matched_state = st_name
-                q = re.sub(rf"\b(in|near|around|across)?\s*{re.escape(st_name)}\b", "", q, flags=re.I).strip(" ,-")
-                break
-
-    if not matched_state and re.search(r"\b(usa|united states)\b", ql):
-        q = re.sub(r"\b(in|near|around|across)?\s*(usa|united states)\b", "", q, flags=re.I).strip(" ,-")
-        hubs = list(DEFAULT_TOP_HUBS)
-        random.shuffle(hubs)
-        niche = q or next(iter(terms), "business")
-        return niche, terms or list((niche,)), hubs[:20], "USA Nationwide", "US", False
-
-    if matched_state:
-        hubs = USA_STATE_HUBS.get(matched_state, DEFAULT_TOP_HUBS)
-        region_lbl = matched_state.title()
-        st_code = US_STATES_MAP.get(matched_state, "US")
-        niche = q or next(iter(terms), "business")
-        return niche, terms or list((niche,)), hubs, region_lbl, st_code, True
-
-    parts = re.split(r"\b(?:in|near|around)\b", q, maxsplit=1, flags=re.I)
-    if len(parts) == 2 and parts[-1].strip():
-        niche = parts.pop(0).strip() or next(iter(terms), "business")
-        city_str = parts.pop(0).strip()
-        return niche, terms or list((niche,)), list((city_str,)), city_str, "US", True
-
-    hubs = list(DEFAULT_TOP_HUBS)
-    random.shuffle(hubs)
-    niche = q or next(iter(terms), "business")
-    return niche, terms or list((niche,)), hubs[:18], "USA Nationwide", "US", False
+def extract_socials_from_html(html: str, soup: BeautifulSoup, soc: dict):
+    urls = list(a["href"].strip() for a in soup.find_all("a", href=True))
+    urls.extend(re.findall(
+        r'https?://(?:www\.)?(?:linkedin\.com|instagram\.com|facebook\.com|fb\.com|threads\.net)/[^"\'\s<>\\]+',
+        html,
+        re.IGNORECASE
+    ))
+    for u in urls:
+        if not soc["LI"]:
+            soc["LI"] = clean_social_url(u, "LI")
+        if not soc["FB"]:
+            soc["FB"] = clean_social_url(u, "FB")
+        if not soc["IG"]:
+            soc["IG"] = clean_social_url(u, "IG")
+        if not soc["TH"]:
+            soc["TH"] = clean_social_url(u, "TH")
+    return soc
 
 
-def find_place(query: str, region_lbl: str = ""):
-    parts = re.split(r"\b(?:in|near|around)\b", query, maxsplit=1, flags=re.IGNORECASE)
-    loc_q = parts[-1].strip() if len(parts) == 2 else (
-        f"{region_lbl}, USA" if region_lbl and region_lbl != "USA Nationwide" else ""
-    )
-    if not loc_q:
-        return None
+def find_missing_socials_via_search(biz_name: str, location: str, soc: dict):
+    if DDGS is None:
+        return soc
+    missing_sites = list()
+    if not soc["LI"]:
+        missing_sites.append("site:linkedin.com/company")
+    if not soc["FB"]:
+        missing_sites.append("site:facebook.com")
+    if not soc["IG"]:
+        missing_sites.append("site:instagram.com")
+    if not missing_sites:
+        return soc
+
+    city = location.split(",").pop(0).strip() if location else ""
+    q = f'"{biz_name}" {city} ({" OR ".join(missing_sites)})'.strip()
     try:
-        hits = requests.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": loc_q, "format": "json", "limit": 1, "addressdetails": 1},
-            headers={"User-Agent": "QuarryLeadEngine/2.0"},
-            timeout=8
-        ).json()
-        if not hits:
-            return None
-        hit = next(iter(hits))
-        raw_niche = parts.pop(0) if len(parts) == 2 else re.sub(re.escape(region_lbl), "", query, flags=re.I)
-        niche = re.sub(r"\b(busin\w*|compan\w*|agenc\w*|services?|firms?)\b", "", raw_niche, flags=re.IGNORECASE)
-        hit["niche"] = " ".join(niche.lower().split()) or raw_niche.strip().lower()
-        return hit
+        with DDGS() as ddgs:
+            for it in ddgs.text(q, max_results=6):
+                href = it.get("href", "")
+                if not soc["LI"]:
+                    soc["LI"] = clean_social_url(href, "LI")
+                if not soc["FB"]:
+                    soc["FB"] = clean_social_url(href, "FB")
+                if not soc["IG"]:
+                    soc["IG"] = clean_social_url(href, "IG")
     except Exception:
-        return None
+        pass
+    return soc
 
 
-def search_overture(place: dict):
-    if not place or "boundingbox" not in place:
-        return {}
-    synonyms = {
-        "dental": "dent", "dentists": "dent", "lawyers": "law", "roofing": "roof", "roofers": "roof",
-        "plumbers": "plumb", "plumbing": "plumb", "realtors": "real estate", "salons": "salon",
-        "marketing": "advertising", "digital marketing": "advertising", "agency": "agency"
-    }
-    word = place.get("niche", "")
-    word = synonyms.get(word, re.sub(r"s$", "", re.sub(r"ies$", "y", word)))
-    if not word:
-        return {}
-
-    south, north, west, east = (float(v) for v in place["boundingbox"])
-    address = place.get("address", {})
-    region = ""
-    if address.get("country_code") == "us" and place.get("addresstype") == "state":
-        region = address.get("ISO3166-2-lvl4", "").split("-").pop()
-
+def scrape_facebook_about_email(fb_url: str):
+    if not fb_url:
+        return "", ""
     try:
-        import duckdb
-        con = duckdb.connect()
-        con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
-        con.execute("SET memory_limit='600MB'; SET threads=4;")
-        q_parts = (
-            "SELECT id, names.primary, addresses[1].freeform, addresses[1].locality, ",
-            "addresses[1].region, websites[1], phones[1], emails[1], socials ",
-            f"FROM read_parquet('{OVERTURE_PATH}') ",
-            "WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ? ",
-            "AND (taxonomy.primary ILIKE ? OR basic_category ILIKE ? OR names.primary ILIKE ?)"
+        path = urlparse(fb_url).path.rstrip("/")
+        if not path:
+            return "", ""
+        r = requests.get(
+            f"https://mbasic.facebook.com{path}/about",
+            headers={"User-Agent": "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"},
+            timeout=2.2
         )
-        sql = "".join(q_parts)
-        like = "%" + word.replace(" ", "_") + "%"
-        args = list((west, east, south, north, like, like, "%" + word + "%"))
-        if region:
-            sql = sql + " AND addresses[1].region = ?"
-            args.append(region)
-        rows = con.execute(sql + " LIMIT 2000", args).fetchall()
+        if r.status_code == 200:
+            ems = re.findall(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", r.text)
+            valid_e = list(e.lower() for e in ems if "facebook.com" not in e.lower())
+            phs = re.findall(r"(?:\+?1[\s\-.]?)?\(?[2-9]\d{2}\)?[\s\-.]?[2-9]\d{2}[\s\-.]?\d{4}", r.text)
+            return next(iter(valid_e), ""), next(iter(phs), "")
     except Exception:
-        return {}
+        pass
+    return "", ""
 
-    leads = {}
-    intl = address.get("country_code") != "us"
-    for pid, name, street, city, reg, site, phone, email, socials in rows:
-        if not name:
-            continue
-        site = (site or "").strip()
-        if site and not site.startswith("http"):
-            site = "https://" + site
-        dom = normalize_domain(site)
-        if dom and any(b in dom for b in NON_BIZ):
-            continue
 
-        s_list = list(socials) if socials is not None else list()
-        fb = next((clean_social_url(u, "FB") for u in s_list if "facebook" in u.lower() or "fb.com" in u.lower()), "")
-        ig = next((clean_social_url(u, "IG") for u in s_list if "instagram" in u.lower()), "")
-        li = next((clean_social_url(u, "LI") for u in s_list if "linkedin" in u.lower()), "")
+def enrich_lead(lead: dict, use_social_fallback: bool = True):
+    base = lead.get("Website", "")
+    txt, html = "", ""
+    soc = dict([
+        ("LI", clean_social_url(lead.get("Seed LI", ""), "LI")),
+        ("FB", clean_social_url(lead.get("Seed FB", ""), "FB")),
+        ("IG", clean_social_url(lead.get("Seed IG", ""), "IG")),
+        ("TH", "")
+    ])
+    leaders = list(lead.get("Leaders", list()))
 
-        key = dom or f"ov_{pid}"
-        leads[key] = {
-            "Business Name": name.strip(),
-            "Location": ", ".join(x for x in (street, city, reg) if x),
-            "Website": site,
-            "Seed Phone": phone or "",
-            "Seed Email": email or "",
+    if base:
+        hdrs = get_headers()
+        visited = set()
+        pages_to_check = list((base.rstrip("/"),)) + list(
+            urljoin(base, p).rstrip("/") for p in ("/contact", "/contact-us", "/about", "/about-us", "/team")
+        )
+        for target_url in pages_to_check:
+            if target_url in visited:
+                continue
+            visited.add(target_url)
+            try:
+                r = requests.get(target_url, headers=hdrs, timeout=3.0)
+                if r.status_code == 200:
+                    html += " " + r.text
+                    soup = BeautifulSoup(r.text, "html.parser")
+                    ptxt = soup.get_text(" ", strip=True)
+                    txt += " " + ptxt
+
+                    if target_url == base.rstrip("/") and soup.title and soup.title.string:
+                        real_t = re.split(r"\s[\|\-\–\—\:]\s", soup.title.string.strip()).pop(0).strip()
+                        if 2 <= len(real_t) <= 65 and lead["Business Name"].lower() in base.lower():
+                            lead["Business Name"] = real_t
+
+                    page_leaders = extract_leaders_from_page(ptxt, soup)
+                    if page_leaders:
+                        leaders.extend(page_leaders)
+
+                    soc = extract_socials_from_html(r.text, soup, soc)
+
+                    if target_url == base.rstrip("/"):
+                        for a in soup.find_all("a", href=True):
+                            fu = urljoin(base, a["href"].strip()).split("#").pop(0).rstrip("/")
+                            if urlparse(fu).netloc == urlparse(base).netloc and any(k in fu.lower() for k in ("/contact", "/about", "/team")):
+                                if fu not in pages_to_check:
+                                    pages_to_check.insert(1, fu)
+
+                    has_em = "@" in (txt + " " + html)
+                    if has_em and sum(bool(v) for v in (soc["LI"], soc["FB"], soc["IG"])) >= 2:
+                        break
+            except Exception:
+                pass
+
+    if use_social_fallback and sum(bool(v) for v in (soc["LI"], soc["FB"], soc["IG"])) < 2:
+        soc = find_missing_socials_via_search(lead["Business Name"], lead.get("Location", ""), soc)
+
+    clean_leaders = list()
+    seen_l = set()
+    for name, role, pli in leaders:
+        key = (name.lower() or pli.lower())
+        if key and key not in seen_l:
+            seen_l.add(key)
+            clean_leaders.append((name or "Profile Listed", role or "Executive", pli))
+
+    first_leader = clean_leaders.pop(0) if clean_leaders else None
+    second_leader = clean_leaders.pop(0) if clean_leaders else None
+
+    p1_name = first_leader if first_leader else "Not Listed"
+    p1_role = first_leader if first_leader else "Not Listed"
+    p1_li = (first_leader or "Not Found") if first_leader else "Not Found"
+    p2_str = f"{second_leader} ({second_leader})" if second_leader else "None"
+
+    raw_p = (
+        (list((lead["Seed Phone"],)) if lead.get("Seed Phone") else list())
+        + re.findall(r'href=["\']tel:([^"\']+)["\']', html, re.I)
+        + re.findall(r"(?:\+?1[\s\-.]?)?\(?[2-9]\d{2}\)?[\s\-.]?[2-9]\d{2}[\s\-.]?\d{4}", txt)
+    )
+    phones = list()
+    seen_p = set()
