@@ -96,8 +96,8 @@ def search_live_web(niche: str, terms: list, hubs: list, has_loc: bool, region_l
     for t in terms[:4]:
         queries.extend([
             f'"{t}" {loc_tag} official website contact',
-            f'"{t}" {loc_tag} Owner OR Founder OR CEO OR "Executive Director" OR Administrator site:https://linkedin.com',
-            f'"{t}" {loc_tag} site:https://linkedin.com',
+            f'"{t}" {loc_tag} Owner OR Founder OR CEO OR "Executive Director" OR Administrator site:linkedin.com/in',
+            f'"{t}" {loc_tag} site:linkedin.com/company',
             f'"{t}" {loc_tag} site:facebook.com',
             f'"{t}" {loc_tag} site:instagram.com'
         ])
@@ -122,9 +122,9 @@ def search_live_web(niche: str, terms: list, hubs: list, has_loc: bool, region_l
                     ct = re.split(r"\s[\|\-\–\:]\s", title)[0].strip()
                     low = href.lower()
 
-                    if "https://linkedin.com" in low:
-                        pts = re.split(r"\s[\|\-\–]\s", title)
-                        slug = href.split("https://linkedin.com")[-1].strip("/").split("/")[0]
+                    if "linkedin.com/in/" in low:
+                        pts = [x for x in re.split(r"\s[\|\-\–]\s", title) if x.strip().lower() != "linkedin"]
+                        slug = href.split("linkedin.com/in/")[-1].strip("/").split("/")[0]
                         p_name = pts[0].strip()[:50]
                         p_role = pts[1].strip()[:55] if len(pts) > 1 else "Executive / Director"
                         b_name = pts[2].strip()[:65] if len(pts) > 2 else f"{niche.title()} Group"
@@ -139,8 +139,8 @@ def search_live_web(niche: str, terms: list, hubs: list, has_loc: bool, region_l
                             "Seed LI": "",
                             "Leaders": [(p_name, p_role, href.split("?")[0].rstrip("/"))]
                         }
-                    elif "https://linkedin.com" in low:
-                        slug = href.split("https://linkedin.com")[-1].strip("/").split("/")[0]
+                    elif "linkedin.com/company/" in low:
+                        slug = href.split("linkedin.com/company/")[-1].strip("/").split("/")[0]
                         out[f"c_{slug.lower()}"] = {
                             "Business Name": (ct or slug.replace("-", " ").title())[:65],
                             "Location": region_lbl,
@@ -202,7 +202,7 @@ def search_osm(niche: str, hubs: list):
     leads = {}
     stops = {"in", "the", "and", "for", "of", "services", "service", "agency", "company", "solutions", "group", "inc", "llc", "usa"}
     kws = [w.lower() for w in re.findall(r"\w+", niche) if len(w) > 2 and w.lower() not in stops]
-    mirrors = ["https://overpass-api.de", "https://kumi.systems"]
+    mirrors = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
 
     def worker(idx_hub):
         idx, hub = idx_hub
@@ -210,7 +210,7 @@ def search_osm(niche: str, hubs: list):
         try:
             city = hub.split(",")[0].strip()
             geo = requests.get(
-                "https://open-meteo.com",
+                "https://geocoding-api.open-meteo.com/v1/search",
                 params={"name": city, "count": 1, "language": "en", "format": "json"},
                 timeout=4
             ).json()
@@ -260,7 +260,7 @@ def extract_leaders_from_page(text: str, soup: BeautifulSoup):
 
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
-        if "https://linkedin.com" in href.lower():
+        if "linkedin.com/in/" in href.lower():
             pli = href.split("?")[0].rstrip("/")
             anchor = a.get_text(" ", strip=True)
             name = anchor if (4 <= len(anchor) <= 40 and "linkedin" not in anchor.lower()) else ""
@@ -314,7 +314,7 @@ def enrich_lead(lead: dict):
                         if any(j in lu for j in ("/sharer", "/share", "/intent/", "/plugins/", "/groups/")):
                             continue
                         cu = u.split("?")[0].rstrip("/")
-                        if "https://linkedin.com" in lu and not soc["LI"]:
+                        if "linkedin.com/company" in lu and not soc["LI"]:
                             soc["LI"] = cu
                         elif ("facebook.com" in lu or "fb.com" in lu) and not soc["FB"] and not lu.endswith(("facebook.com", "fb.com")):
                             soc["FB"] = cu
@@ -390,4 +390,3 @@ def enrich_lead(lead: dict):
         "Threads": soc["TH"] or "Not Found",
         "Has Social": bool(any(soc.values()) or p1_li != "Not Found")
     }
-
