@@ -43,22 +43,6 @@ BAD_NAME_WORDS = {"our ", "the ", "meet ", "about ", "contact ", "home ", "read 
 
 OVERTURE_PATH = "s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/*"
 
-OSM_CATEGORIES = {
-    "real estate": (("office", "estate_agent"),), "realtor": (("office", "estate_agent"),),
-    "restaurant": (("amenity", "restaurant"),), "cafe": (("amenity", "cafe"),), "bakery": (("shop", "bakery"),),
-    "dental": (("amenity", "dentist"),), "dentist": (("amenity", "dentist"),), "clinic": (("amenity", "clinic"),),
-    "pharmacy": (("amenity", "pharmacy"),), "hospital": (("amenity", "hospital"),),
-    "lawyer": (("office", "lawyer"),), "law": (("office", "lawyer"),), "account": (("office", "accountant"),),
-    "insurance": (("office", "insurance"),), "software": (("office", "it"),), "it": (("office", "it"),),
-    "marketing": (("office", "advertising_agency"), ("office", "company")),
-    "agency": (("office", "advertising_agency"), ("office", "employment_agency"), ("office", "company")),
-    "roofing": (("craft", "roofer"),), "plumb": (("craft", "plumber"),), "electric": (("craft", "electrician"),),
-    "construction": (("office", "construction_company"), ("craft", "builder")),
-    "salon": (("shop", "hairdresser"), ("shop", "beauty")), "gym": (("leisure", "fitness_centre"),),
-    "hotel": (("tourism", "hotel"),), "school": (("amenity", "school"),), "car dealer": (("shop", "car"),),
-    "car repair": (("shop", "car_repair"),), "bank": (("amenity", "bank"),), "travel": (("shop", "travel_agency"),)
-}
-
 
 def get_headers():
     return {
@@ -132,32 +116,31 @@ def parse_query(
         q = re.sub(r"\b(in|near|around|across)?\s*(usa|united states)\b", "", q, flags=re.I).strip(" ,-")
         hubs = list(DEFAULT_TOP_HUBS)
         random.shuffle(hubs)
-        niche = q or (next(iter(terms), "business"))
+        niche = q or next(iter(terms), "business")
         return niche, terms or list((niche,)), hubs[:20], "USA Nationwide", "US", False
 
     if matched_state:
         hubs = USA_STATE_HUBS.get(matched_state, DEFAULT_TOP_HUBS)
         region_lbl = matched_state.title()
         st_code = US_STATES_MAP.get(matched_state, "US")
-        niche = q or (next(iter(terms), "business"))
+        niche = q or next(iter(terms), "business")
         return niche, terms or list((niche,)), hubs, region_lbl, st_code, True
 
     parts = re.split(r"\b(?:in|near|around)\b", q, maxsplit=1, flags=re.I)
-    if len(parts) == 2 and parts.pop().strip():
-        parts2 = re.split(r"\b(?:in|near|around)\b", q, maxsplit=1, flags=re.I)
-        niche = parts2.pop(0).strip() or (next(iter(terms), "business"))
-        city_str = parts2.pop(0).strip()
+    if len(parts) == 2 and parts[-1].strip():
+        niche = parts.pop(0).strip() or next(iter(terms), "business")
+        city_str = parts.pop(0).strip()
         return niche, terms or list((niche,)), list((city_str,)), city_str, "US", True
 
     hubs = list(DEFAULT_TOP_HUBS)
     random.shuffle(hubs)
-    niche = q or (next(iter(terms), "business"))
+    niche = q or next(iter(terms), "business")
     return niche, terms or list((niche,)), hubs[:18], "USA Nationwide", "US", False
 
 
 def find_place(query: str, region_lbl: str = ""):
     parts = re.split(r"\b(?:in|near|around)\b", query, maxsplit=1, flags=re.IGNORECASE)
-    loc_q = parts.pop(1).strip() if len(parts) == 2 else (
+    loc_q = parts[-1].strip() if len(parts) == 2 else (
         f"{region_lbl}, USA" if region_lbl and region_lbl != "USA Nationwide" else ""
     )
     if not loc_q:
@@ -172,7 +155,7 @@ def find_place(query: str, region_lbl: str = ""):
         if not hits:
             return None
         hit = next(iter(hits))
-        raw_niche = parts.pop(0) if parts else re.sub(re.escape(region_lbl), "", query, flags=re.I)
+        raw_niche = parts.pop(0) if len(parts) == 2 else re.sub(re.escape(region_lbl), "", query, flags=re.I)
         niche = re.sub(r"\b(busin\w*|compan\w*|agenc\w*|services?|firms?)\b", "", raw_niche, flags=re.IGNORECASE)
         hit["niche"] = " ".join(niche.lower().split()) or raw_niche.strip().lower()
         return hit
@@ -204,10 +187,44 @@ def search_overture(place: dict):
         con = duckdb.connect()
         con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
         con.execute("SET memory_limit='600MB'; SET threads=4;")
-        sql = f"""
-            SELECT id, names.primary, addresses[1].freeform, addresses[1].locality,
-                   addresses[1].region, websites[1], phones[1], emails[1], socials
-            FROM read_parquet('{OVERTURE_PATH}')
-            WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ?
-              AND (taxonomy.primary ILIKE ? OR basic_category ILIKE ? OR names.primary ILIKE ?)
-        """
+        q_parts = (
+            "SELECT id, names.primary, addresses[1].freeform, addresses[1].locality, ",
+            "addresses[1].region, websites[1], phones[1], emails[1], socials ",
+            f"FROM read_parquet('{OVERTURE_PATH}') ",
+            "WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ? ",
+            "AND (taxonomy.primary ILIKE ? OR basic_category ILIKE ? OR names.primary ILIKE ?)"
+        )
+        sql = "".join(q_parts)
+        like = "%" + word.replace(" ", "_") + "%"
+        args = list((west, east, south, north, like, like, "%" + word + "%"))
+        if region:
+            sql = sql + " AND addresses[1].region = ?"
+            args.append(region)
+        rows = con.execute(sql + " LIMIT 2000", args).fetchall()
+    except Exception:
+        return {}
+
+    leads = {}
+    intl = address.get("country_code") != "us"
+    for pid, name, street, city, reg, site, phone, email, socials in rows:
+        if not name:
+            continue
+        site = (site or "").strip()
+        if site and not site.startswith("http"):
+            site = "https://" + site
+        dom = normalize_domain(site)
+        if dom and any(b in dom for b in NON_BIZ):
+            continue
+
+        s_list = list(socials) if socials is not None else list()
+        fb = next((clean_social_url(u, "FB") for u in s_list if "facebook" in u.lower() or "fb.com" in u.lower()), "")
+        ig = next((clean_social_url(u, "IG") for u in s_list if "instagram" in u.lower()), "")
+        li = next((clean_social_url(u, "LI") for u in s_list if "linkedin" in u.lower()), "")
+
+        key = dom or f"ov_{pid}"
+        leads[key] = {
+            "Business Name": name.strip(),
+            "Location": ", ".join(x for x in (street, city, reg) if x),
+            "Website": site,
+            "Seed Phone": phone or "",
+            "Seed Email": email or "",
