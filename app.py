@@ -228,7 +228,7 @@ if search_clicked and (query.strip() or sector_choice != "All / Single Keyword S
         ),
         reverse=True
     )
-scan_cap = min(len(scored), max(max_leads, 1200) if (require_social or require_email) else max_leads)
+    scan_cap = min(len(scored), max(max_leads, 1200) if (require_social or require_email) else max_leads)
     target_list = scored[:scan_cap]
 
     if not target_list:
