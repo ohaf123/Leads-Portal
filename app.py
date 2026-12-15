@@ -105,3 +105,41 @@ def sync_sheets(df_sync, q_txt, user):
         return {"ok": False, "error": f"HTTP {r.status_code}"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+US_STATES = {
+    "alabama":"AL","alaska":"AK","arizona":"AZ","arkansas":"AR","california":"CA",
+    "colorado":"CO","connecticut":"CT","delaware":"DE","florida":"FL","georgia":"GA",
+    "hawaii":"HI","idaho":"ID","illinois":"IL","indiana":"IN","iowa":"IA",
+    "kansas":"KS","kentucky":"KY","louisiana":"LA","maine":"ME","maryland":"MD",
+    "massachusetts":"MA","michigan":"MI","minnesota":"MN","mississippi":"MS","missouri":"MO",
+    "montana":"MT","nebraska":"NE","nevada":"NV","new hampshire":"NH","new jersey":"NJ",
+    "new mexico":"NM","new york":"NY","north carolina":"NC","north dakota":"ND","ohio":"OH",
+    "oklahoma":"OK","oregon":"OR","pennsylvania":"PA","rhode island":"RI","south carolina":"SC",
+    "south dakota":"SD","tennessee":"TN","texas":"TX","utah":"UT","vermont":"VT",
+    "virginia":"VA","washington":"WA","west virginia":"WV","wisconsin":"WI","wyoming":"WY"
+}
+
+USA_HUBS = {
+    "texas": ["Houston, TX","Dallas, TX","Austin, TX","San Antonio, TX","Fort Worth, TX","El Paso, TX","Plano, TX","Arlington, TX","Corpus Christi, TX","Lubbock, TX","Irving, TX","Frisco, TX","McKinney, TX","Amarillo, TX","Waco, TX","Midland, TX","Round Rock, TX"],
+    "california": ["Los Angeles, CA","San Diego, CA","San Jose, CA","San Francisco, CA","Fresno, CA","Sacramento, CA","Long Beach, CA","Oakland, CA","Irvine, CA","Riverside, CA","Bakersfield, CA","Anaheim, CA","Santa Ana, CA","Stockton, CA","Modesto, CA"],
+    "florida": ["Miami, FL","Orlando, FL","Tampa, FL","Jacksonville, FL","St. Petersburg, FL","Fort Lauderdale, FL","West Palm Beach, FL","Tallahassee, FL","Boca Raton, FL","Sarasota, FL","Cape Coral, FL","Clearwater, FL","Lakeland, FL","Gainesville, FL"],
+    "new york": ["New York City, NY","Brooklyn, NY","Queens, NY","Bronx, NY","Buffalo, NY","Rochester, NY","Albany, NY","Syracuse, NY","Yonkers, NY","White Plains, NY"],
+    "illinois": ["Chicago, IL","Aurora, IL","Naperville, IL","Joliet, IL","Rockford, IL","Springfield, IL","Peoria, IL"],
+    "pennsylvania": ["Philadelphia, PA","Pittsburgh, PA","Allentown, PA","Erie, PA","Reading, PA","Scranton, PA"],
+    "ohio": ["Columbus, OH","Cleveland, OH","Cincinnati, OH","Toledo, OH","Akron, OH","Dayton, OH"],
+    "georgia": ["Atlanta, GA","Augusta, GA","Columbus, GA","Savannah, GA","Macon, GA","Athens, GA"],
+    "north carolina": ["Charlotte, NC","Raleigh, NC","Greensboro, NC","Durham, NC","Winston-Salem, NC","Fayetteville, NC"],
+    "michigan": ["Detroit, MI","Grand Rapids, MI","Warren, MI","Ann Arbor, MI","Lansing, MI"],
+    "new jersey": ["Newark, NJ","Jersey City, NJ","Paterson, NJ","Elizabeth, NJ","Edison, NJ","Woodbridge, NJ"],
+    "virginia": ["Virginia Beach, VA","Norfolk, VA","Chesapeake, VA","Richmond, VA","Arlington, VA","Alexandria, VA"],
+    "washington": ["Seattle, WA","Spokane, WA","Tacoma, WA","Vancouver, WA","Bellevue, WA","Everett, WA"],
+    "arizona": ["Phoenix, AZ","Tucson, AZ","Mesa, AZ","Chandler, AZ","Scottsdale, AZ","Gilbert, AZ","Tempe, AZ"],
+    "massachusetts": ["Boston, MA","Worcester, MA","Springfield, MA","Cambridge, MA","Lowell, MA"],
+    "tennessee": ["Nashville, TN","Memphis, TN","Knoxville, TN","Chattanooga, TN","Clarksville, TN"],
+    "usa": ["New York, NY","Los Angeles, CA","Chicago, IL","Houston, TX","Phoenix, AZ","Philadelphia, PA","San Antonio, TX","San Diego, CA","Dallas, TX","Austin, TX","Jacksonville, FL","Columbus, OH","Charlotte, NC","Seattle, WA","Denver, CO","Boston, MA","Atlanta, GA","Miami, FL","Minneapolis, MN","Detroit, MI","Nashville, TN","Portland, OR","Las Vegas, NV","Orlando, FL","Tampa, FL"]
+}
+
+NON_BIZ = {
+    "zoominfo.com","apollo.io","lusha.com","linkedin.com","facebook.com","instagram.com",
+    "twitter.com","x.com","threads.net","youtube.com","tiktok.com","pinterest.com",
+    "glassdoor.com","indeed.com","wikipedia.org","reddit.com","quora.com","medium.com",
