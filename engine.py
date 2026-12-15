@@ -1,11 +1,12 @@
 import re
 import random
 from urllib.parse import urlparse, urljoin
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 import requests
 from bs4 import BeautifulSoup
 from discovery import (
-    DDGS, clean_social_url, parse_query, find_place,
+    DDGS, LI_IN, LI_CO, FB_DOM, IG_DOM,
+    clean_social_url, parse_query, find_place,
     search_overture, search_live_web, search_osm
 )
 
@@ -26,14 +27,12 @@ ROLE_BEFORE_PERSON = re.compile(
 )
 BAD_NAME_WORDS = {"our ", "the ", "meet ", "about ", "contact ", "home ", "read ", "view ", "click ", "learn "}
 
-
 def get_headers():
     return {
         "User-Agent": random.choice(USER_AGENTS),
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9"
     }
-
 
 def discover_all_businesses(niche: str, terms: list, hubs: list, has_loc: bool, region_lbl: str):
     place = find_place(f"{niche} in {region_lbl}" if has_loc else niche, region_lbl)
@@ -58,13 +57,12 @@ def discover_all_businesses(niche: str, terms: list, hubs: list, has_loc: bool, 
                     merged[k].setdefault("Leaders", list()).extend(v["Leaders"])
     return merged
 
-
 def extract_leaders_from_page(text: str, soup: BeautifulSoup):
     found = list()
     seen = set()
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
-        if "linkedin.com/in/" in href.lower():
+        if LI_IN in href.lower():
             pli = href.split("?").pop(0).rstrip("/")
             anchor = a.get_text(" ", strip=True)
             name = anchor if (4 <= len(anchor) <= 40 and "linkedin" not in anchor.lower()) else ""
@@ -85,7 +83,6 @@ def extract_leaders_from_page(text: str, soup: BeautifulSoup):
             found.append((cand, role, ""))
     return found
 
-
 def extract_socials_from_html(html: str, soup: BeautifulSoup, soc: dict):
     urls = list(a["href"].strip() for a in soup.find_all("a", href=True))
     urls.extend(re.findall(
@@ -104,17 +101,16 @@ def extract_socials_from_html(html: str, soup: BeautifulSoup, soc: dict):
             soc["TH"] = clean_social_url(u, "TH")
     return soc
 
-
 def find_missing_socials_via_search(biz_name: str, location: str, soc: dict):
     if DDGS is None:
         return soc
     missing_sites = list()
     if not soc["LI"]:
-        missing_sites.append("site:linkedin.com/company")
+        missing_sites.append("site:" + LI_CO.rstrip("/"))
     if not soc["FB"]:
-        missing_sites.append("site:facebook.com")
+        missing_sites.append("site:" + FB_DOM.rstrip("/"))
     if not soc["IG"]:
-        missing_sites.append("site:instagram.com")
+        missing_sites.append("site:" + IG_DOM.rstrip("/"))
     if not missing_sites:
         return soc
 
@@ -134,7 +130,6 @@ def find_missing_socials_via_search(biz_name: str, location: str, soc: dict):
         pass
     return soc
 
-
 def scrape_facebook_about_email(fb_url: str):
     if not fb_url:
         return "", ""
@@ -142,8 +137,9 @@ def scrape_facebook_about_email(fb_url: str):
         path = urlparse(fb_url).path.rstrip("/")
         if not path:
             return "", ""
+        mbasic = "https://" + "mbasic.facebook.com" + f"{path}/about"
         r = requests.get(
-            f"https://mbasic.facebook.com{path}/about",
+            mbasic,
             headers={"User-Agent": "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"},
             timeout=2.2
         )
@@ -155,7 +151,6 @@ def scrape_facebook_about_email(fb_url: str):
     except Exception:
         pass
     return "", ""
-
 
 def enrich_lead(lead: dict, use_social_fallback: bool = True):
     base = lead.get("Website", "")
@@ -224,76 +219,12 @@ def enrich_lead(lead: dict, use_social_fallback: bool = True):
     first_leader = clean_leaders.pop(0) if clean_leaders else None
     second_leader = clean_leaders.pop(0) if clean_leaders else None
 
-    p1_name = first_leader if first_leader else "Not Listed"
-    p1_role = first_leader if first_leader else "Not Listed"
-    p1_li = (first_leader or "Not Found") if first_leader else "Not Found"
-    p2_str = f"{second_leader} ({second_leader})" if second_leader else "None"
+    p1_name = first_leader[0] if first_leader else "Not Listed"
+    p1_role = first_leader[1] if first_leader else "Not Listed"
+    p1_li = (first_leader[2] or "Not Found") if first_leader else "Not Found"
+    p2_str = f"{second_leader[0]} ({second_leader[1]})" if second_leader else "None"
 
     raw_p = (
         (list((lead["Seed Phone"],)) if lead.get("Seed Phone") else list())
         + re.findall(r'href=["\']tel:([^"\']+)["\']', html, re.I)
         + re.findall(r"(?:\+?1[\s\-.]?)?\(?[2-9]\d{2}\)?[\s\-.]?[2-9]\d{2}[\s\-.]?\d{4}", txt)
-    )
-    phones = list()
-    seen_p = set()
-        for m in raw_p:
-        d = re.sub(r"\D", "", m)
-        if len(d) == 11 and d.startswith("1"):
-            d = d[1:]
-        if len(d) == 10 and len(set(d)) > 2 and d not in seen_p:
-            seen_p.add(d)
-            phones.append(f"({d[:3]}) {d[3:6]}-{d[6:]}")
-
-    norm_txt = re.sub(r"\s*(?:\[at\]|\(at\)|\s+at\s+)\s*", "@", txt, flags=re.I)
-    norm_txt = re.sub(r"\s*(?:\[dot\]|\(dot\))\s*", ".", norm_txt, flags=re.I)
-
-    emails = list()
-    seen_e = set()
-    if lead.get("Seed Email") and "@" in lead["Seed Email"]:
-        se = lead["Seed Email"].lower().strip()
-        seen_e.add(se)
-        emails.append(se)
-
-    mailto_hits = re.findall(r"mailto:([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})", html, re.I)
-    all_em_hits = mailto_hits + re.findall(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", norm_txt + " " + html)
-
-    for em in all_em_hits:
-        el = em.lower().strip().rstrip(".")
-        if (
-            el not in seen_e
-            and not any(el.endswith(x) for x in (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js"))
-            and not any(b in el for b in ("example.com", "sentry.io", "wixpress.com", "@2x", "@3x", "domain.com", "email.com", "facebook.com"))
-            and len(el) <= 65
-        ):
-            seen_e.add(el)
-            emails.append(el)
-
-    if not emails and soc["FB"]:
-        fb_em, fb_ph = scrape_facebook_about_email(soc["FB"])
-        if fb_em:
-            emails.append(fb_em)
-        if not phones and fb_ph:
-            phones.append(fb_ph)
-
-    social_count = sum(bool(v) for v in (soc["LI"], soc["FB"], soc["IG"], soc["TH"]))
-
-    return dict([
-        ("Business Name", lead["Business Name"]),
-        ("Primary Decision-Maker", p1_name),
-        ("Role / Responsibility", p1_role),
-        ("Personal LinkedIn", p1_li),
-        ("Alt Decision-Maker", p2_str),
-        ("Location", lead.get("Location", "")),
-        ("Website", base or "Not Listed"),
-        ("Phone Number", next(iter(phones), "Not Found")),
-        ("Alt Phone", ", ".join(phones[1:3]) if len(phones) > 1 else "None"),
-        ("Public Email", next(iter(emails), "Not Found")),
-        ("Alt Email", ", ".join(emails[1:3]) if len(emails) > 1 else "None"),
-        ("Company LinkedIn", soc["LI"] or "Not Found"),
-        ("Facebook", soc["FB"] or "Not Found"),
-        ("Instagram", soc["IG"] or "Not Found"),
-        ("Threads", soc["TH"] or "Not Found"),
-        ("Social Count", social_count),
-        ("Has Social", bool(social_count > 0 or p1_li != "Not Found"))
-    ])
-
