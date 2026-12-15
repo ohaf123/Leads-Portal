@@ -44,10 +44,7 @@ NON_BIZ = (
     "bizapedia.com", "bloomberg.com", "forbes.com"
 )
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36",
-    "Accept-Language": "en-US,en;q=0.9"
-}
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36"}
 
 
 def parse_smart_query(raw_q):
@@ -156,7 +153,7 @@ def source_live_web(niche, hubs, has_loc, region_lbl):
                 if k not in leads:
                     leads[k] = v
                 else:
-                    for f in ["Website", "Seed Phone", "Seed Email", "Seed Facebook", "Seed Instagram", "Seed LinkedIn"]:
+                    for f in ("Website", "Seed Phone", "Seed Email", "Seed Facebook", "Seed Instagram", "Seed LinkedIn"):
                         if v.get(f) and not leads[k].get(f):
                             leads[k][f] = v[f]
     return leads
