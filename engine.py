@@ -248,7 +248,7 @@ def enrich_lead(lead: dict, use_social_fallback: bool = True):
                     ptxt = soup.get_text(" ", strip=True)
                     txt += " " + ptxt
 
-                                      if target_url == base.rstrip("/") and soup.title and soup.title.string:
+                    if target_url == base.rstrip("/") and soup.title and soup.title.string:
                         real_t = re.split(r"\s[\|\-\–\—\:]\s", soup.title.string.strip()).pop(0).strip()
                         if 2 <= len(real_t) <= 65 and lead["Business Name"].lower() in base.lower():
                             lead["Business Name"] = real_t
