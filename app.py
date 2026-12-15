@@ -336,7 +336,7 @@ if not st.session_state.leads_df.empty:
                 else:
                     st.error(f"Sync failed: {res.get('error') if res else 'Unknown error'}")
 
-    st.dataframe(
+       st.dataframe(
         df.loc[:, display_cols],
         use_container_width=True,
         hide_index=True,
@@ -348,3 +348,5 @@ if not st.session_state.leads_df.empty:
             "Personal LinkedIn": st.column_config.LinkColumn("Personal LinkedIn"),
             "Threads": st.column_config.LinkColumn("Threads")
         }
+    )
+
