@@ -211,3 +211,183 @@ def search_osm(niche: str, hubs: list):
             city = hub.split(",")[0].strip()
             geo = requests.get(
                 "https://open-meteo.com",
+                params={"name": city, "count": 1, "language": "en", "format": "json"},
+                timeout=4
+            ).json()
+            if not geo.get("results"):
+                return out
+            lat = geo["results"][0]["latitude"]
+            lon = geo["results"][0]["longitude"]
+            oq = f'[out:json][timeout:15];(node(around:35000,{lat},{lon})["name"]["website"];way(around:35000,{lat},{lon})["name"]["website"];node(around:35000,{lat},{lon})["name"]["phone"];);out center 800;'
+            res = requests.post(mirrors[idx % 2], data={"data": oq}, timeout=16).json()
+            for el in res.get("elements", []):
+                t = el.get("tags", {})
+                name = t.get("name", "").strip()
+                if not name:
+                    continue
+                if kws and not any(k in " ".join(str(v).lower() for v in t.values()) for k in kws):
+                    continue
+                site = t.get("website") or t.get("contact:website") or ""
+                if site and not site.startswith("http"):
+                    site = "https://" + site
+                dom = urlparse(site).netloc.lower().replace("www.", "") if site else ""
+                if dom and any(b in dom for b in NON_BIZ):
+                    continue
+                addr = ", ".join(x for x in (t.get("addr:street"), t.get("addr:city"), t.get("addr:state")) if x)
+                out[dom or f"osm_{el.get('id')}"] = {
+                    "Business Name": name,
+                    "Location": addr or hub,
+                    "Website": site,
+                    "Seed Phone": t.get("phone") or t.get("contact:phone") or "",
+                    "Seed Email": t.get("email") or t.get("contact:email") or "",
+                    "Seed FB": t.get("contact:facebook") or "",
+                    "Seed IG": t.get("contact:instagram") or "",
+                    "Seed LI": t.get("contact:linkedin") or "",
+                    "Leaders": []
+                }
+        except Exception:
+            pass
+        return out
+
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        for fut in as_completed([ex.submit(worker, (i, h)) for i, h in enumerate(hubs[:12])]):
+            leads.update(fut.result())
+    return leads
+
+def extract_leaders_from_page(text: str, soup: BeautifulSoup):
+    found = []
+    seen = set()
+
+    for a in soup.find_all("a", href=True):
+        href = a["href"].strip()
+        if "https://linkedin.com" in href.lower():
+            pli = href.split("?")[0].rstrip("/")
+            anchor = a.get_text(" ", strip=True)
+            name = anchor if (4 <= len(anchor) <= 40 and "linkedin" not in anchor.lower()) else ""
+            if pli not in seen:
+                seen.add(pli)
+                found.append((name, "Executive / Director", pli))
+
+    for m in PERSON_BEFORE_ROLE.finditer(text):
+        cand, role = m.group(1).strip(), m.group(2).strip()
+        if not any(b in cand.lower() for b in BAD_NAME_WORDS) and cand.lower() not in seen:
+            seen.add(cand.lower())
+            found.append((cand, role, ""))
+
+    for m in ROLE_BEFORE_PERSON.finditer(text):
+        role, cand = m.group(1).strip(), m.group(2).strip()
+        if not any(b in cand.lower() for b in BAD_NAME_WORDS) and cand.lower() not in seen:
+            seen.add(cand.lower())
+            found.append((cand, role, ""))
+
+    return found
+
+def enrich_lead(lead: dict):
+    base = lead.get("Website", "")
+    txt, html = "", ""
+    soc = {
+        "LI": lead.get("Seed LI", ""),
+        "FB": lead.get("Seed FB", ""),
+        "IG": lead.get("Seed IG", ""),
+        "TH": ""
+    }
+    leaders = list(lead.get("Leaders", []))
+
+    if base:
+        hdrs = get_headers()
+        for path in ("", "/about", "/about-us", "/team", "/leadership", "/staff", "/contact"):
+            try:
+                r = requests.get(base.rstrip("/") + path, headers=hdrs, timeout=2.2)
+                if r.status_code == 200:
+                    html += " " + r.text
+                    soup = BeautifulSoup(r.text, "html.parser")
+                    ptxt = soup.get_text(" ", strip=True)
+                    txt += " " + ptxt
+
+                    page_leaders = extract_leaders_from_page(ptxt, soup)
+                    if page_leaders:
+                        leaders.extend(page_leaders)
+
+                    for a in soup.find_all("a", href=True):
+                        u = a["href"].strip()
+                        lu = u.lower()
+                        if any(j in lu for j in ("/sharer", "/share", "/intent/", "/plugins/", "/groups/")):
+                            continue
+                        cu = u.split("?")[0].rstrip("/")
+                        if "https://linkedin.com" in lu and not soc["LI"]:
+                            soc["LI"] = cu
+                        elif ("facebook.com" in lu or "fb.com" in lu) and not soc["FB"] and not lu.endswith(("facebook.com", "fb.com")):
+                            soc["FB"] = cu
+                        elif "instagram.com" in lu and not soc["IG"] and not lu.endswith("instagram.com"):
+                            soc["IG"] = cu
+                        elif "threads.net/" in lu and not soc["TH"] and not lu.endswith("threads.net"):
+                            soc["TH"] = cu
+
+                    if path in ("/about", "/team") and len(leaders) >= 2 and any(soc.values()) and "@" in txt:
+                        break
+            except Exception:
+                pass
+
+    clean_leaders = []
+    seen_l = set()
+    for name, role, pli in leaders:
+        key = (name.lower() or pli.lower())
+        if key and key not in seen_l:
+            seen_l.add(key)
+            clean_leaders.append((name or "Profile Listed", role or "Executive", pli))
+
+    p1_name = clean_leaders[0][0] if len(clean_leaders) > 0 else "Not Listed"
+    p1_role = clean_leaders[0][1] if len(clean_leaders) > 0 else "Not Listed"
+    p1_li = clean_leaders[0][2] if (len(clean_leaders) > 0 and clean_leaders[0][2]) else "Not Found"
+    p2_str = f"{clean_leaders[1][0]} ({clean_leaders[1][1]})" if len(clean_leaders) > 1 else "None"
+
+    raw_p = (
+        ([lead["Seed Phone"]] if lead.get("Seed Phone") else [])
+        + re.findall(r'href=["\']tel:([^"\']+)["\']', html, re.I)
+        + re.findall(r"(?:\+?1[\s\-.]?)?\(?[2-9]\d{2}\)?[\s\-.]?[2-9]\d{2}[\s\-.]?\d{4}", txt)
+    )
+    phones = []
+    seen_p = set()
+    for m in raw_p:
+        d = re.sub(r"\D", "", m)
+        if len(d) == 11 and d.startswith("1"):
+            d = d[1:]
+        if len(d) == 10 and len(set(d)) > 2 and d not in seen_p:
+            seen_p.add(d)
+            phones.append(f"({d[:3]}) {d[3:6]}-{d[6:]}")
+
+    emails = []
+    seen_e = set()
+    if lead.get("Seed Email") and "@" in lead["Seed Email"]:
+        se = lead["Seed Email"].lower().strip()
+        seen_e.add(se)
+        emails.append(se)
+    for em in re.findall(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", txt + " " + html):
+        el = em.lower().strip().rstrip(".")
+        if (
+            el not in seen_e
+            and not any(el.endswith(x) for x in (".png", ".jpg", ".gif", ".svg", ".webp", ".css", ".js"))
+            and not any(b in el for b in ("example.com", "sentry.io", "wixpress.com", "@2x", "domain.com"))
+        ):
+            seen_e.add(el)
+            emails.append(el)
+
+    return {
+        "Business Name": lead["Business Name"],
+        "Primary Decision-Maker": p1_name,
+        "Role / Responsibility": p1_role,
+        "Personal LinkedIn": p1_li,
+        "Alt Decision-Maker": p2_str,
+        "Location": lead.get("Location", ""),
+        "Website": base or "Not Listed",
+        "Phone Number": phones[0] if phones else "Not Found",
+        "Alt Phone": ", ".join(phones[1:3]) if len(phones) > 1 else "None",
+        "Public Email": emails[0] if emails else "Not Found",
+        "Alt Email": ", ".join(emails[1:3]) if len(emails) > 1 else "None",
+        "Company LinkedIn": soc["LI"] or "Not Found",
+        "Facebook": soc["FB"] or "Not Found",
+        "Instagram": soc["IG"] or "Not Found",
+        "Threads": soc["TH"] or "Not Found",
+        "Has Social": bool(any(soc.values()) or p1_li != "Not Found")
+    }
+
