@@ -87,6 +87,7 @@ with c_out:
 
 SECTOR_LIST = ["All / Single Keyword Search"] + list(NAICS_SECTORS.keys())
 STATE_LIST = ["All U.S. States (Nationwide)"] + [f"{k.title()} ({v})" for k, v in US_STATES_MAP.items()]
+VOLUMES = [250, 500, 1000, 2000, 3000]
 
 r1_c1, r1_c2, r1_c3, r1_c4 = st.columns([1.6, 1.4, 2.2, 1.0])
 with r1_c1:
@@ -102,7 +103,7 @@ with r1_c3:
 with r1_c4:
     vol_cap = st.selectbox(
         "Target Volume",
-,
+        VOLUMES,
         index=2,
         format_func=lambda x: f"Up to {x:,}",
         label_visibility="collapsed"
