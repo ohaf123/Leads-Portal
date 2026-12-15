@@ -4,7 +4,7 @@ import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import re, time
 from urllib.parse import urlparse
-from engine import parse_smart_query, source_live_web, source_osm, deep_enrich
+from engine import parse_smart_query, find_place, source_overture, source_live_web, source_osm, deep_enrich
 
 st.set_page_config(page_title="QUARRY", page_icon="⛏️", layout="wide", initial_sidebar_state="collapsed")
 
@@ -27,7 +27,7 @@ button[kind="primary"], button[kind="primaryFormSubmit"] { background:#F2B705 !i
 st.markdown(CSS, unsafe_allow_html=True)
 
 def hero():
-    st.markdown('<div class="quarry"><h1>QUARRY</h1><p>Google-style business discovery: search any keyword, company, or location for websites, phones, emails &amp; social profiles.</p></div>', unsafe_allow_html=True)
+    st.markdown('<div class="quarry"><h1>QUARRY</h1><p>Universal Google-style business discovery: search any keyword, company, or global location for websites, phones, emails &amp; social profiles.</p></div>', unsafe_allow_html=True)
 
 try:
     HAS_SECRETS = "users" in st.secrets
@@ -91,7 +91,7 @@ with l_col:
 
 c1, c2 = st.columns([4.2, 1.3])
 with c1:
-    query = st.text_input("Search", placeholder='Search anything like Google: "plumbers", "OnTime ITS", "real estate in Texas", "bakeries in London"', label_visibility="collapsed")
+    query = st.text_input("Search", placeholder='Search anything worldwide: "plumbers", "OnTime ITS", "home care agencies in Texas", "restaurants in London"', label_visibility="collapsed")
 with c2:
     max_leads = st.selectbox("Vol", [250, 500, 1000, 2000], index=1, format_func=lambda x: f"Up to {x:,} Businesses", label_visibility="collapsed")
 
@@ -106,14 +106,26 @@ if st.button("🚀 Search", type="primary", use_container_width=True) and query.
     niche, hubs, reg_lbl, st_code, has_loc = parse_smart_query(query)
     st.session_state.leads_df = pd.DataFrame()
     stat, bar, prev = st.empty(), st.progress(0), st.empty()
-    stat.markdown(f"⚡ **Step 1/2:** Searching Live Web & Maps for **{niche}** ({reg_lbl})...")
+    stat.markdown(f"⚡ **Step 1/2:** Searching Global Maps, Overture Big Data & Live Web for **{niche}** ({reg_lbl})...")
+
+    place = find_place(query) if has_loc else None
+    ov_r = source_overture(place) if place else {}
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         fw = pool.submit(source_live_web, niche, hubs, has_loc, reg_lbl)
         fo = pool.submit(source_osm, niche, hubs)
         web_r, osm_r = fw.result(), fo.result()
 
-    merged = {**osm_r, **web_r}
+    merged = {}
+    for src in (web_r, ov_r, osm_r):
+        for k, v in src.items():
+            if k not in merged:
+                merged[k] = v
+            else:
+                for f in ("Website", "Seed Phone", "Seed Email", "Seed Facebook", "Seed Instagram", "Seed LinkedIn"):
+                    if v.get(f) and not merged[k].get(f):
+                        merged[k][f] = v[f]
+
     recs = list(merged.values())
     ordered = [r for r in recs if r.get("Website")] + [r for r in recs if not r.get("Website")]
     targets = ordered[:min(len(ordered), max(max_leads, 1200) if req_soc else max_leads)]
@@ -124,21 +136,16 @@ if st.button("🚀 Search", type="primary", use_container_width=True) and query.
     else:
         stat.markdown(f"🔥 **Step 2/2:** Found **{len(ordered):,}** businesses in **{time.time()-t0:.1f}s**! Deep-scraping **{len(targets):,}** businesses...")
         enriched = []
-        with ThreadPoolExecutor(max_workers=50) as ex:
+        with ThreadPoolExecutor(max_workers=60) as ex:
             futs = [ex.submit(deep_enrich, it) for it in targets]
             for i, fut in enumerate(as_completed(futs), 1):
                 try:
                     enriched.append(fut.result())
                 except Exception:
                     pass
-                if i % 30 == 0 or i == len(targets):
+                if i % 40 == 0 or i == len(targets):
                     bar.progress(i / len(targets))
                     stat.markdown(f"⚡ **Deep Scraping:** `{i:,} / {len(targets):,}` scanned (**{time.time()-t0:.1f}s**)...")
-                    tdf = pd.DataFrame(enriched)
-                    if req_soc and not tdf.empty:
-                        tdf = tdf[tdf["Has Social"] == True]
-                    if not tdf.empty:
-                        prev.dataframe(tdf[["Business Name", "Website", "Phone Number", "Public Email", "LinkedIn", "Facebook", "Instagram"]].head(max_leads), use_container_width=True, hide_index=True)
 
         st.session_state.leads_df = pd.DataFrame(enriched)
         bar.empty()
@@ -176,5 +183,3 @@ if not st.session_state.leads_df.empty:
                 res = sync_sheets(df[cols], query.strip(), st.session_state.current_user)
                 if res and res.get("ok"):
                     st.success(f"Synced **{res['added']:,} leads**!")
-                else:
-                    st.error("Check Apps Script Web App URL in sidebar.")
