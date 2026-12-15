@@ -1,15 +1,10 @@
 import streamlit as st
 import pandas as pd
 import requests
-from bs4 import BeautifulSoup
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import re, json, time
-from urllib.parse import urljoin, urlparse
-
-try:
-    from ddgs import DDGS
-except ImportError:
-    DDGS = None
+import re, time
+from urllib.parse import urlparse
+from engine import parse_smart_query, source_live_web, source_osm, deep_enrich
 
 st.set_page_config(page_title="QUARRY", page_icon="⛏️", layout="wide", initial_sidebar_state="collapsed")
 
@@ -43,7 +38,7 @@ DEFAULT_USERS = {"admin": "homeofdata2026", "osama": "Osama@2026", "team1": "Lea
 USERS_DB = {k.strip().lower(): str(v) for k, v in (dict(st.secrets["users"]) if HAS_SECRETS else DEFAULT_USERS).items()}
 SECRET_WEBHOOK = st.secrets.get("GSHEET_WEBHOOK_URL", "") if HAS_SECRETS else ""
 
-for k, v in [("authenticated", False), ("current_user", ""), ("gsheet_webhook", SECRET_WEBHOOK), ("last_sync_summary", None), ("leads_df", pd.DataFrame())]:
+for k, v in [("authenticated", False), ("current_user", ""), ("gsheet_webhook", SECRET_WEBHOOK), ("leads_df", pd.DataFrame())]:
     if k not in st.session_state:
         st.session_state[k] = v
 
@@ -64,82 +59,122 @@ if not st.session_state.authenticated:
                     st.error("Invalid username or password.")
     st.stop()
 
-APPS_SCRIPT_CODE = r"""function doPost(e) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-  var payload = JSON.parse(e.postData.contents);
-  var leads = payload.leads || [];
-  var headers = ["Timestamp", "Added By", "Search Query", "Business Name", "Location", "Website", "Phone Number", "Alt Phone", "Public Email", "LinkedIn", "Facebook", "Instagram", "Threads"];
-  if (sheet.getLastRow() === 0) { sheet.appendRow(headers); }
-  var lastRow = sheet.getLastRow(), existingKeys = {};
-  if (lastRow > 1) {
-    var existingData = sheet.getRange(2, 4, lastRow - 1, 3).getValues();
-    for (var i = 0; i < existingData.length; i++) {
-      var k = (String(existingData[i][2]) || String(existingData[i][0])).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
-      if (k && k !== "not listed") existingKeys[k] = true;
-    }
-  }
-  var added = 0, now = new Date().toISOString();
-  for (var j = 0; j < leads.length; j++) {
-    var r = leads[j];
-    var key = (String(r["Website"]) || String(r["Business Name"])).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
-    if (key && !existingKeys[key]) {
-      sheet.appendRow([now, payload.user || "", payload.query || "", r["Business Name"], r["Location"], r["Website"], r["Phone Number"], r["Alt Phone"], r["Public Email"], r["LinkedIn"], r["Facebook"], r["Instagram"], r["Threads"]]);
-      existingKeys[key] = true; added++;
-    }
-  }
-  return ContentService.createTextOutput(JSON.stringify({status: "ok", added: added, total_sent: leads.length})).setMimeType(ContentService.MimeType.JSON);
-}"""
-
 def sync_sheets(df_sync, q_txt, user):
     url = st.session_state.gsheet_webhook.strip()
     if not url or df_sync.empty:
         return None
     try:
         r = requests.post(url, json={"user": user, "query": q_txt, "leads": df_sync.to_dict(orient="records")}, timeout=15)
-        if r.status_code == 200:
-            try:
-                d = r.json()
-                return {"ok": True, "added": d.get("added", len(df_sync)), "total_sent": d.get("total_sent", len(df_sync))}
-            except Exception:
-                return {"ok": True, "added": len(df_sync), "total_sent": len(df_sync)}
-        return {"ok": False, "error": f"HTTP {r.status_code}"}
+        return {"ok": r.status_code == 200, "added": len(df_sync)}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
-US_STATES = {
-    "alabama":"AL","alaska":"AK","arizona":"AZ","arkansas":"AR","california":"CA",
-    "colorado":"CO","connecticut":"CT","delaware":"DE","florida":"FL","georgia":"GA",
-    "hawaii":"HI","idaho":"ID","illinois":"IL","indiana":"IN","iowa":"IA",
-    "kansas":"KS","kentucky":"KY","louisiana":"LA","maine":"ME","maryland":"MD",
-    "massachusetts":"MA","michigan":"MI","minnesota":"MN","mississippi":"MS","missouri":"MO",
-    "montana":"MT","nebraska":"NE","nevada":"NV","new hampshire":"NH","new jersey":"NJ",
-    "new mexico":"NM","new york":"NY","north carolina":"NC","north dakota":"ND","ohio":"OH",
-    "oklahoma":"OK","oregon":"OR","pennsylvania":"PA","rhode island":"RI","south carolina":"SC",
-    "south dakota":"SD","tennessee":"TN","texas":"TX","utah":"UT","vermont":"VT",
-    "virginia":"VA","washington":"WA","west virginia":"WV","wisconsin":"WI","wyoming":"WY"
-}
+with st.sidebar:
+    st.markdown(f"**👤 Signed in as:** `{st.session_state.current_user}`")
+    if st.button("🚪 Logout", key="sb_out", use_container_width=True):
+        st.session_state.authenticated = False
+        st.session_state.leads_df = pd.DataFrame()
+        st.rerun()
+    st.divider()
+    st.subheader("🗄️ Google Sheets Master DB")
+    st.session_state.gsheet_webhook = st.text_input("Apps Script Web App URL", value=st.session_state.gsheet_webhook, type="password")
 
-USA_HUBS = {
-    "texas": ["Houston, TX","Dallas, TX","Austin, TX","San Antonio, TX","Fort Worth, TX","El Paso, TX","Plano, TX","Arlington, TX","Corpus Christi, TX","Lubbock, TX","Irving, TX","Frisco, TX","McKinney, TX","Amarillo, TX","Waco, TX","Midland, TX","Round Rock, TX"],
-    "california": ["Los Angeles, CA","San Diego, CA","San Jose, CA","San Francisco, CA","Fresno, CA","Sacramento, CA","Long Beach, CA","Oakland, CA","Irvine, CA","Riverside, CA","Bakersfield, CA","Anaheim, CA","Santa Ana, CA","Stockton, CA","Modesto, CA"],
-    "florida": ["Miami, FL","Orlando, FL","Tampa, FL","Jacksonville, FL","St. Petersburg, FL","Fort Lauderdale, FL","West Palm Beach, FL","Tallahassee, FL","Boca Raton, FL","Sarasota, FL","Cape Coral, FL","Clearwater, FL","Lakeland, FL","Gainesville, FL"],
-    "new york": ["New York City, NY","Brooklyn, NY","Queens, NY","Bronx, NY","Buffalo, NY","Rochester, NY","Albany, NY","Syracuse, NY","Yonkers, NY","White Plains, NY"],
-    "illinois": ["Chicago, IL","Aurora, IL","Naperville, IL","Joliet, IL","Rockford, IL","Springfield, IL","Peoria, IL"],
-    "pennsylvania": ["Philadelphia, PA","Pittsburgh, PA","Allentown, PA","Erie, PA","Reading, PA","Scranton, PA"],
-    "ohio": ["Columbus, OH","Cleveland, OH","Cincinnati, OH","Toledo, OH","Akron, OH","Dayton, OH"],
-    "georgia": ["Atlanta, GA","Augusta, GA","Columbus, GA","Savannah, GA","Macon, GA","Athens, GA"],
-    "north carolina": ["Charlotte, NC","Raleigh, NC","Greensboro, NC","Durham, NC","Winston-Salem, NC","Fayetteville, NC"],
-    "michigan": ["Detroit, MI","Grand Rapids, MI","Warren, MI","Ann Arbor, MI","Lansing, MI"],
-    "new jersey": ["Newark, NJ","Jersey City, NJ","Paterson, NJ","Elizabeth, NJ","Edison, NJ","Woodbridge, NJ"],
-    "virginia": ["Virginia Beach, VA","Norfolk, VA","Chesapeake, VA","Richmond, VA","Arlington, VA","Alexandria, VA"],
-    "washington": ["Seattle, WA","Spokane, WA","Tacoma, WA","Vancouver, WA","Bellevue, WA","Everett, WA"],
-    "arizona": ["Phoenix, AZ","Tucson, AZ","Mesa, AZ","Chandler, AZ","Scottsdale, AZ","Gilbert, AZ","Tempe, AZ"],
-    "massachusetts": ["Boston, MA","Worcester, MA","Springfield, MA","Cambridge, MA","Lowell, MA"],
-    "tennessee": ["Nashville, TN","Memphis, TN","Knoxville, TN","Chattanooga, TN","Clarksville, TN"],
-    "usa": ["New York, NY","Los Angeles, CA","Chicago, IL","Houston, TX","Phoenix, AZ","Philadelphia, PA","San Antonio, TX","San Diego, CA","Dallas, TX","Austin, TX","Jacksonville, FL","Columbus, OH","Charlotte, NC","Seattle, WA","Denver, CO","Boston, MA","Atlanta, GA","Miami, FL","Minneapolis, MN","Detroit, MI","Nashville, TN","Portland, OR","Las Vegas, NV","Orlando, FL","Tampa, FL"]
-}
+t_col, l_col = st.columns([6, 1])
+with t_col:
+    hero()
+with l_col:
+    st.markdown("<div style='height: 18px;'></div>", unsafe_allow_html=True)
+    if st.button("🚪 Logout", key="top_out", use_container_width=True):
+        st.session_state.authenticated = False
+        st.session_state.leads_df = pd.DataFrame()
+        st.rerun()
 
-NON_BIZ = {
-    "zoominfo.com","apollo.io","lusha.com","linkedin.com","facebook.com","instagram.com",
-    "twitter.com","x.com","threads.net","youtube.com","tiktok.com","pinterest.com",
-    "glassdoor.com","indeed.com","wikipedia.org","reddit.com","quora.com","medium.com",
+c1, c2 = st.columns([4.2, 1.3])
+with c1:
+    query = st.text_input("Search", placeholder='Search anything like Google: "plumbers", "OnTime ITS", "real estate in Texas", "bakeries in London"', label_visibility="collapsed")
+with c2:
+    max_leads = st.selectbox("Vol", [250, 500, 1000, 2000], index=1, format_func=lambda x: f"Up to {x:,} Businesses", label_visibility="collapsed")
+
+o1, o2 = st.columns(2)
+with o1:
+    req_soc = st.checkbox("✅ Must have at least 1 Social Profile (LinkedIn, Facebook, Instagram, Threads)", value=False)
+with o2:
+    req_con = st.checkbox("📞 Prioritize businesses with Phone or Email", value=False)
+
+if st.button("🚀 Search", type="primary", use_container_width=True) and query.strip():
+    t0 = time.time()
+    niche, hubs, reg_lbl, st_code, has_loc = parse_smart_query(query)
+    st.session_state.leads_df = pd.DataFrame()
+    stat, bar, prev = st.empty(), st.progress(0), st.empty()
+    stat.markdown(f"⚡ **Step 1/2:** Searching Live Web & Maps for **{niche}** ({reg_lbl})...")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fw = pool.submit(source_live_web, niche, hubs, has_loc, reg_lbl)
+        fo = pool.submit(source_osm, niche, hubs)
+        web_r, osm_r = fw.result(), fo.result()
+
+    merged = {**osm_r, **web_r}
+    recs = list(merged.values())
+    ordered = [r for r in recs if r.get("Website")] + [r for r in recs if not r.get("Website")]
+    targets = ordered[:min(len(ordered), max(max_leads, 1200) if req_soc else max_leads)]
+
+    if not targets:
+        bar.empty()
+        stat.error("No businesses found. Try a broader keyword.")
+    else:
+        stat.markdown(f"🔥 **Step 2/2:** Found **{len(ordered):,}** businesses in **{time.time()-t0:.1f}s**! Deep-scraping **{len(targets):,}** businesses...")
+        enriched = []
+        with ThreadPoolExecutor(max_workers=50) as ex:
+            futs = [ex.submit(deep_enrich, it) for it in targets]
+            for i, fut in enumerate(as_completed(futs), 1):
+                try:
+                    enriched.append(fut.result())
+                except Exception:
+                    pass
+                if i % 30 == 0 or i == len(targets):
+                    bar.progress(i / len(targets))
+                    stat.markdown(f"⚡ **Deep Scraping:** `{i:,} / {len(targets):,}` scanned (**{time.time()-t0:.1f}s**)...")
+                    tdf = pd.DataFrame(enriched)
+                    if req_soc and not tdf.empty:
+                        tdf = tdf[tdf["Has Social"] == True]
+                    if not tdf.empty:
+                        prev.dataframe(tdf[["Business Name", "Website", "Phone Number", "Public Email", "LinkedIn", "Facebook", "Instagram"]].head(max_leads), use_container_width=True, hide_index=True)
+
+        st.session_state.leads_df = pd.DataFrame(enriched)
+        bar.empty()
+        prev.empty()
+        stat.success(f"✅ **Search Complete in {time.time()-t0:.1f}s!** Scanned **{len(enriched):,}** businesses.")
+
+if not st.session_state.leads_df.empty:
+    raw_df = st.session_state.leads_df
+    df = raw_df.copy()
+    df["_k"] = df.apply(lambda r: urlparse(str(r["Website"]).strip().lower()).netloc.replace("www.", "") if str(r["Website"]).strip().lower().startswith("http") else re.sub(r"\W+", "", str(r["Business Name"]).lower()), axis=1)
+    df = df.drop_duplicates(subset=["_k"]).drop(columns=["_k"])
+    if req_soc:
+        df = df[df["Has Social"] == True]
+    if req_con:
+        df = df[(df["Phone Number"] != "Not Found") | (df["Public Email"] != "Not Found")]
+    df = df.head(max_leads)
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Unique Businesses", f"{len(df):,}")
+    m2.metric("With Social Profiles", f"{len(df[df['Has Social'] == True]):,}")
+    m3.metric("With Phones", f"{len(df[df['Phone Number'] != 'Not Found']):,}")
+    m4.metric("With Emails", f"{len(df[df['Public Email'] != 'Not Found']):,}")
+    m5.metric("Total Scanned", f"{len(raw_df):,}")
+
+    if not df.empty:
+        flt = st.text_input("🔎 Filter results:", placeholder="Filter by company, city, email, or phone...")
+        if flt.strip():
+            df = df[df.apply(lambda r: flt.lower() in " ".join(r.astype(str)).lower(), axis=1)]
+        cols = ["Business Name", "Location", "Website", "Phone Number", "Alt Phone", "Public Email", "LinkedIn", "Facebook", "Instagram", "Threads"]
+        ac1, ac2 = st.columns(2)
+        with ac1:
+            st.download_button(f"📥 Download CSV ({len(df):,} Leads)", df[cols].to_csv(index=False).encode("utf-8"), "quarry_leads.csv", "text/csv", use_container_width=True)
+        with ac2:
+            if st.button("☁️ Sync to Google Sheets", use_container_width=True):
+                res = sync_sheets(df[cols], query.strip(), st.session_state.current_user)
+                if res and res.get("ok"):
+                    st.success(f"Synced **{res['added']:,} leads**!")
+                else:
+                    st.error("Check Apps Script Web App URL in sidebar.")
