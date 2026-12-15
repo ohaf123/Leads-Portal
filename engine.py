@@ -93,21 +93,16 @@ def get_headers():
         "Accept-Language": "en-US,en;q=0.9"
     }
 
-# ==========================================
-# SMART SINGLE-KEYWORD & LOCATION PARSER
-# ==========================================
 def parse_smart_query(raw_q: str):
     q = raw_q.strip()
     ql = q.lower()
 
-    # Check if user entered a broad NAICS category keyword
     expanded_niches = [q]
     for sector, sub_terms in NAICS_EXPANSIONS.items():
         if sector in ql:
             expanded_niches = sub_terms
             break
 
-    # Check for US State
     for s_name, code in US_STATES.items():
         if re.search(rf"\b{re.escape(s_name)}\b", ql):
             niche = re.sub(rf"\b(in|near|around|across)?\s*{re.escape(s_name)}\b", "", q, flags=re.I).strip(" ,-")
@@ -115,14 +110,12 @@ def parse_smart_query(raw_q: str):
             hubs = USA_HUBS.get(s_name, [f"{s_name.title()}, USA"])
             return clean_niche, expanded_niches, hubs, s_name.title(), code, True
 
-    # Check for "in / near / around <City or Country>"
     parts = re.split(r"\b(?:in|near|around)\b", q, maxsplit=1, flags=re.I)
     if len(parts) == 2 and parts[1].strip():
         clean_niche = parts[0].strip()
         loc_str = parts[1].strip()
         return clean_niche, [clean_niche], [loc_str], loc_str, None, True
 
-    # Single keyword with NO location -> rotate fresh US & global hubs every search
     shuffled_hubs = USA_HUBS["usa"].copy()
     random.shuffle(shuffled_hubs)
     return q, expanded_niches, shuffled_hubs[:15], "USA & Major Commercial Hubs", None, False
@@ -147,9 +140,6 @@ def find_place(query: str):
     except Exception:
         return None
 
-# ==========================================
-# SOURCE 1: OVERTURE MAPS (OPEN DATA PARQUET)
-# ==========================================
 OVERTURE_PATH = "s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/*"
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -172,3 +162,14 @@ def overture_rows(word: str, south: float, north: float, west: float, east: floa
     return con.execute(sql + " LIMIT 2000", args).fetchall()
 
 def source_overture(place: dict):
+    if not place or "boundingbox" not in place:
+        return {}
+    syn = {
+        "dental": "dent", "dentists": "dent", "lawyers": "law", "roofing": "roof",
+        "plumbers": "plumb", "realtors": "real estate", "home care": "home health"
+    }
+    word = syn.get(place["niche"], re.sub(r"s$", "", re.sub(r"ies$", "y", place["niche"])))
+    if not word:
+        return {}
+    s, n, w, e = (float(v) for v in place["boundingbox"])
+    addr = place.get("address", {})
