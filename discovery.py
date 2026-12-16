@@ -532,7 +532,7 @@ def search_osm(niche: str, hubs: list, place: dict = None):
         except Exception:
             pass
 
-        if len(coords) == 1 and place and "lat" in place and "lon" in place:
+            if len(coords) == 1 and place and "lat" in place and "lon" in place:
         clat, clon = float(place["lat"]), float(place["lon"])
         base_lbl = coords[0][2]
         for dlat, dlon in ((0.14, 0), (-0.14, 0), (0, 0.14), (0, -0.14), (0.11, 0.11), (-0.11, -0.11)):
