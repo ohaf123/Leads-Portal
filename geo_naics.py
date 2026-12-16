@@ -130,7 +130,7 @@ USA_STATE_HUBS = {
     "district of columbia": ["Washington, DC"]
 }
 
- DEFAULT_TOP_HUBS = [
+DEFAULT_TOP_HUBS = [
     "New York, NY", "Los Angeles, CA", "Chicago, IL", "Houston, TX", "Phoenix, AZ",
     "Philadelphia, PA", "San Antonio, TX", "San Diego, CA", "Dallas, TX", "Austin, TX",
     "Jacksonville, FL", "Fort Worth, TX", "Columbus, OH", "Charlotte, NC", "San Francisco, CA",
