@@ -43,13 +43,14 @@ def discover_all_businesses(niche: str, terms: list, hubs: list, has_loc: bool, 
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         f_ov = pool.submit(search_overture, place)
-        f_osm = pool.submit(search_osm, niche, hubs, place)
+        f_npi = pool.submit(search_npi_registry, niche, hubs, st_code)
         f_web = pool.submit(search_live_web, niche, terms, hubs, has_loc, region_lbl)
-        f_osm = pool.submit(search_osm, niche, hubs)
+        f_osm = pool.submit(search_osm, niche, hubs, place)
         ov_res = f_ov.result()
         npi_res = f_npi.result()
         web_res = f_web.result()
         osm_res = f_osm.result()
+
 
     merged = {}
     for source_dict in (ov_res, npi_res, web_res, osm_res):
