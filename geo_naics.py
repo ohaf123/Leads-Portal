@@ -1,97 +1,138 @@
 NAICS_SECTORS = {
-    "11 - Agriculture, Forestry, Fishing & Hunting": ["crop farming", "livestock farm", "timber forestry", "commercial fishing", "greenhouse nursery", "agribusiness"],
-    "21 - Mining, Quarrying, & Oil and Gas Extraction": ["oil and gas drilling", "coal mining", "stone quarrying", "mineral extraction", "energy services"],
-    "22 - Utilities": ["electric power generation", "natural gas distribution", "water sewage utility", "solar renewable energy"],
-    "23 - Construction": ["residential home builder", "commercial general contractor", "plumbing contractor", "HVAC contractor", "electrical contractor", "roofing company"],
-    "31-33 - Manufacturing": ["food beverage processing", "chemical manufacturing", "pharmaceutical manufacturing", "medical devices", "industrial machinery", "electronics manufacturing"],
-    "42 - Wholesale Trade": ["B2B wholesale distributor", "industrial supply distributor", "medical dental equipment wholesaler", "auto parts distributor"],
-    "44-45 - Retail Trade": ["grocery store", "clothing apparel boutique", "auto dealership", "ecommerce brand", "pharmacy", "hardware home goods"],
-    "48-49 - Transportation & Warehousing": ["trucking freight logistics", "courier delivery service", "cold storage warehouse", "fulfillment warehousing"],
-    "51 - Information": ["software publisher", "SaaS startup", "telecommunications provider", "digital media broadcasting", "data processing hosting"],
-    "52 - Finance & Insurance": ["commercial bank", "credit union", "wealth management investment firm", "mortgage broker", "insurance agency"],
-    "53 - Real Estate & Rental and Leasing": ["real estate brokerage", "property management company", "commercial leasing", "equipment rental"],
-    "54 - Professional, Scientific, & Technical Services": ["law firm", "CPA accounting firm", "marketing PR agency", "IT consulting", "architecture engineering"],
-    "55 - Management of Companies & Enterprises": ["corporate headquarters", "holding company", "private equity portfolio group"],
-    "56 - Administrative & Support & Waste Management": ["medical staffing agency", "recruiting firm", "commercial janitorial", "landscaping company", "security services", "waste disposal"],
-    "61 - Educational Services": ["K-12 private school", "college university", "vocational trade school", "tutoring center"],
-    "62 - Health Care & Social Assistance": ["hospital", "medical clinic", "dental orthodontic office", "home health care agency", "nursing assisted living facility", "physical therapy"],
-    "71 - Arts, Entertainment, & Recreation": ["gym fitness studio", "golf country club", "museum theater", "event venue"],
-    "72 - Accommodation & Food Services": ["hotel boutique stay", "restaurant", "cafe bakery", "catering company"],
-    "81 - Other Services": ["auto repair body shop", "hair nail salon spa", "dry cleaners", "nonprofit civic organization"],
-    "92 - Public Administration": ["municipal government agency", "county office", "public works department", "economic development board"]
+    "1. Healthcare & Senior Care (62)": (
+        "Home Health Care Services", "Visiting Nurse", "Clinical Care",
+        "In-Home Senior Care", "Home Care Caregivers", "Assisted Living Memory Care",
+        "Mental Health Practice", "Behavioral Health Clinic", "Counseling Center",
+        "Outpatient Specialty Clinic", "Urgent Care Walk-In Clinic", "Hospice Palliative Care",
+        "Medical Staffing Nurse Registry", "Physical Therapy Chiropractic Rehab",
+        "Dental Practice Orthodontics", "Med Spa Aesthetic Clinic", "Optometry Vision Care", "Veterinary Animal Hospital"
+    ),
+    "2. Coaching & Personal Development": (
+        "Executive Leadership Coach", "Business Sales Coach", "Career Interview Coach",
+        "Health Fitness Nutrition Coach", "Online Personal Trainer", "Life Mindset Coach",
+        "Relationship Dating Coach", "Financial Wealth Mindset Coach"
+    ),
+    "3. Consulting & B2B Agencies (54)": (
+        "Management Strategy Consulting", "Marketing Brand Growth Consulting",
+        "Digital Marketing SEO Agency", "IT Cybersecurity Cloud Consulting",
+        "AI Automation Workflow Agency", "HR Talent Recruiting Staffing Agency",
+        "Healthcare Compliance Consulting", "Accounting Bookkeeping CPA Fractional CFO",
+        "Law Firm Legal Practice", "Insurance Agency Brokerage"
+    ),
+    "4. Course Sellers & Online Education (61)": (
+        "Online Course Creator Kajabi Teachable", "Cohort Bootcamp Training Program",
+        "Paid Community Skool Circle Membership", "B2B Corporate Training Certification",
+        "Digital Templates Playbooks Info Product"
+    ),
+    "5. Home Services, Trades & Contractors (23/56)": (
+        "Roofing Contractor Storm Restoration", "Plumbing Heating Air Conditioning HVAC",
+        "Electrical Contractor EV Charger", "Residential Commercial Cleaning Janitorial",
+        "Landscaping Lawn Care Tree Service", "Pest Control Exterminators",
+        "Painting Wall Covering Contractor", "General Contractor Home Remodeling",
+        "Flooring Carpet Tile Epoxy", "Solar Energy Insulation Contractor",
+        "Locksmith Security CCTV", "Junk Removal Moving Hauling",
+        "Window Siding Garage Door Repair", "Pool Cleaning Maintenance"
+    ),
+    "6. Real Estate, Auto & Logistics (53/81/48)": (
+        "Real Estate Brokerage Realtor", "Property Management HOA",
+        "Mortgage Broker Home Lender", "Wealth Management Financial Advisor",
+        "Auto Repair Mechanic Transmission", "Auto Body Collision Detailing Ceramic",
+        "Car Dealership Used Auto", "Towing Roadside Assistance",
+        "Freight Trucking Courier Last Mile Delivery"
+    ),
+    "7. Hospitality, Fitness & Retail (72/44/45)": (
+        "Restaurant Cafe Bakery", "Catering Event Wedding Venue",
+        "Hair Salon Barbershop Nail Studio", "Gym Fitness Studio Yoga CrossFit",
+        "Hotel Boutique Vacation Rental", "E-Commerce Direct to Consumer Brand",
+        "Boutique Specialty Retail Store", "Grocery Independent Pharmacy"
+    )
 }
 
 US_STATES_MAP = {
     "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA",
-    "colorado": "CO", "connecticut": "CT", "delaware": "DE", "district of columbia": "DC",
-    "florida": "FL", "georgia": "GA", "hawaii": "HI", "idaho": "ID", "illinois": "IL",
-    "indiana": "IN", "iowa": "IA", "kansas": "KS", "kentucky": "KY", "louisiana": "LA",
-    "maine": "ME", "maryland": "MD", "massachusetts": "MA", "michigan": "MI", "minnesota": "MN",
-    "mississippi": "MS", "missouri": "MO", "montana": "MT", "nebraska": "NE", "nevada": "NV",
-    "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM", "new york": "NY",
-    "north carolina": "NC", "north dakota": "ND", "ohio": "OH", "oklahoma": "OK", "oregon": "OR",
-    "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC", "south dakota": "SD",
-    "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT", "virginia": "VA",
-    "washington": "WA", "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY"
+    "colorado": "CO", "connecticut": "CT", "delaware": "DE", "florida": "FL", "georgia": "GA",
+    "hawaii": "HI", "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA",
+    "kansas": "KS", "kentucky": "KY", "louisiana": "LA", "maine": "ME", "maryland": "MD",
+    "massachusetts": "MA", "michigan": "MI", "minnesota": "MN", "mississippi": "MS", "missouri": "MO",
+    "montana": "MT", "nebraska": "NE", "nevada": "NV", "new hampshire": "NH", "new jersey": "NJ",
+    "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", "ohio": "OH",
+    "oklahoma": "OK", "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC",
+    "south dakota": "SD", "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT",
+    "virginia": "VA", "washington": "WA", "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY",
+    "district of columbia": "DC"
 }
 
 USA_STATE_HUBS = {
-    "alabama": ["Birmingham, AL", "Montgomery, AL", "Huntsville, AL", "Mobile, AL", "Tuscaloosa, AL"],
+    "alabama": ["Birmingham, AL", "Huntsville, AL", "Mobile, AL", "Montgomery, AL", "Tuscaloosa, AL"],
     "alaska": ["Anchorage, AK", "Fairbanks, AK", "Juneau, AK"],
-    "arizona": ["Phoenix, AZ", "Tucson, AZ", "Mesa, AZ", "Chandler, AZ", "Scottsdale, AZ", "Gilbert, AZ"],
-    "arkansas": ["Little Rock, AR", "Fayetteville, AR", "Fort Smith, AR", "Springdale, AR"],
-    "california": ["Los Angeles, CA", "San Francisco, CA", "San Diego, CA", "San Jose, CA", "Sacramento, CA", "Fresno, CA", "Oakland, CA", "Irvine, CA", "Bakersfield, CA"],
-    "colorado": ["Denver, CO", "Colorado Springs, CO", "Aurora, CO", "Fort Collins, CO", "Boulder, CO"],
+    "arizona": ["Phoenix, AZ", "Tucson, AZ", "Mesa, AZ", "Chandler, AZ", "Scottsdale, AZ", "Gilbert, AZ", "Tempe, AZ"],
+    "arkansas": ["Little Rock, AR", "Fayetteville, AR", "Fort Smith, AR", "Springdale, AR", "Bentonville, AR"],
+    "california": [
+        "Los Angeles, CA", "San Diego, CA", "San Jose, CA", "San Francisco, CA", "Fresno, CA",
+        "Sacramento, CA", "Long Beach, CA", "Oakland, CA", "Bakersfield, CA", "Anaheim, CA",
+        "Santa Ana, CA", "Riverside, CA", "Irvine, CA", "Pasadena, CA", "Beverly Hills, CA"
+    ],
+    "colorado": ["Denver, CO", "Colorado Springs, CO", "Aurora, CO", "Fort Collins, CO", "Boulder, CO", "Lakewood, CO"],
     "connecticut": ["Bridgeport, CT", "Stamford, CT", "New Haven, CT", "Hartford, CT", "Waterbury, CT"],
     "delaware": ["Wilmington, DE", "Dover, DE", "Newark, DE"],
-    "district of columbia": ["Washington, DC"],
-    "florida": ["Miami, FL", "Orlando, FL", "Tampa, FL", "Jacksonville, FL", "Fort Lauderdale, FL", "St. Petersburg, FL", "West Palm Beach, FL", "Sarasota, FL"],
-    "georgia": ["Atlanta, GA", "Savannah, GA", "Augusta, GA", "Columbus, GA", "Macon, GA", "Alpharetta, GA"],
-    "hawaii": ["Honolulu, HI", "Hilo, HI", "Kailua, HI"],
+    "florida": [
+        "Jacksonville, FL", "Miami, FL", "Tampa, FL", "Orlando, FL", "St. Petersburg, FL",
+        "Fort Lauderdale, FL", "Tallahassee, FL", "Cape Coral, FL", "West Palm Beach, FL",
+        "Boca Raton, FL", "Sarasota, FL", "Naples, FL"
+    ],
+    "georgia": ["Atlanta, GA", "Augusta, GA", "Columbus, GA", "Macon, GA", "Savannah, GA", "Alpharetta, GA", "Marietta, GA"],
+    "hawaii": ["Honolulu, HI", "Pearl City, HI", "Hilo, HI", "Kailua, HI"],
     "idaho": ["Boise, ID", "Meridian, ID", "Nampa, ID", "Idaho Falls, ID"],
-    "illinois": ["Chicago, IL", "Aurora, IL", "Naperville, IL", "Joliet, IL", "Rockford, IL", "Springfield, IL"],
+    "illinois": ["Chicago, IL", "Aurora, IL", "Naperville, IL", "Joliet, IL", "Rockford, IL", "Schaumburg, IL", "Evanston, IL"],
     "indiana": ["Indianapolis, IN", "Fort Wayne, IN", "Evansville, IN", "South Bend, IN", "Carmel, IN"],
     "iowa": ["Des Moines, IA", "Cedar Rapids, IA", "Davenport, IA", "Sioux City, IA"],
     "kansas": ["Wichita, KS", "Overland Park, KS", "Kansas City, KS", "Olathe, KS", "Topeka, KS"],
-    "kentucky": ["Louisville, KY", "Lexington, KY", "Bowling Green, KY", "Owensboro, KY"],
+    "kentucky": ["Louisville, KY", "Lexington, KY", "Bowling Green, KY", "Covington, KY"],
     "louisiana": ["New Orleans, LA", "Baton Rouge, LA", "Shreveport, LA", "Lafayette, LA"],
     "maine": ["Portland, ME", "Lewiston, ME", "Bangor, ME"],
-    "maryland": ["Baltimore, MD", "Frederick, MD", "Rockville, MD", "Gaithersburg, MD", "Annapolis, MD"],
-    "massachusetts": ["Boston, MA", "Worcester, MA", "Springfield, MA", "Cambridge, MA", "Lowell, MA"],
-    "michigan": ["Detroit, MI", "Grand Rapids, MI", "Warren, MI", "Sterling Heights, MI", "Ann Arbor, MI", "Lansing, MI"],
-    "minnesota": ["Minneapolis, MN", "Saint Paul, MN", "Rochester, MN", "Duluth, MN", "Bloomington, MN"],
-    "mississippi": ["Jackson, MS", "Gulfport, MS", "Southaven, MS", "Biloxi, MS"],
-    "missouri": ["Kansas City, MO", "St. Louis, MO", "Springfield, MO", "Columbia, MO"],
+    "maryland": ["Baltimore, MD", "Columbia, MD", "Germantown, MD", "Silver Spring, MD", "Bethesda, MD", "Rockville, MD"],
+    "massachusetts": ["Boston, MA", "Worcester, MA", "Springfield, MA", "Cambridge, MA", "Lowell, MA", "Quincy, MA"],
+    "michigan": ["Detroit, MI", "Grand Rapids, MI", "Warren, MI", "Sterling Heights, MI", "Ann Arbor, MI", "Troy, MI"],
+    "minnesota": ["Minneapolis, MN", "St. Paul, MN", "Rochester, MN", "Bloomington, MN", "Duluth, MN"],
+    "mississippi": ["Jackson, MS", "Gulfport, MS", "Southaven, MS", "Hattiesburg, MS"],
+    "missouri": ["Kansas City, MO", "St. Louis, MO", "Springfield, MO", "Columbia, MO", "Independence, MO"],
     "montana": ["Billings, MT", "Missoula, MT", "Great Falls, MT", "Bozeman, MT"],
     "nebraska": ["Omaha, NE", "Lincoln, NE", "Bellevue, NE"],
     "nevada": ["Las Vegas, NV", "Henderson, NV", "Reno, NV", "North Las Vegas, NV"],
     "new hampshire": ["Manchester, NH", "Nashua, NH", "Concord, NH"],
-    "new jersey": ["Newark, NJ", "Jersey City, NJ", "Paterson, NJ", "Elizabeth, NJ", "Edison, NJ", "Trenton, NJ"],
+    "new jersey": ["Newark, NJ", "Jersey City, NJ", "Paterson, NJ", "Elizabeth, NJ", "Edison, NJ", "Hoboken, NJ", "Princeton, NJ"],
     "new mexico": ["Albuquerque, NM", "Las Cruces, NM", "Rio Rancho, NM", "Santa Fe, NM"],
-    "new york": ["New York, NY", "Brooklyn, NY", "Queens, NY", "Bronx, NY", "Staten Island, NY", "Buffalo, NY", "Rochester, NY", "Yonkers, NY", "Syracuse, NY", "Albany, NY"],
-    "north carolina": ["Charlotte, NC", "Raleigh, NC", "Greensboro, NC", "Durham, NC", "Winston-Salem, NC", "Fayetteville, NC"],
+    "new york": [
+        "New York, NY", "Brooklyn, NY", "Queens, NY", "Manhattan, NY", "Buffalo, NY",
+        "Rochester, NY", "Yonkers, NY", "Syracuse, NY", "Albany, NY", "White Plains, NY"
+    ],
+    "north carolina": ["Charlotte, NC", "Raleigh, NC", "Greensboro, NC", "Durham, NC", "Winston-Salem, NC", "Fayetteville, NC", "Cary, NC"],
     "north dakota": ["Fargo, ND", "Bismarck, ND", "Grand Forks, ND"],
     "ohio": ["Columbus, OH", "Cleveland, OH", "Cincinnati, OH", "Toledo, OH", "Akron, OH", "Dayton, OH"],
     "oklahoma": ["Oklahoma City, OK", "Tulsa, OK", "Norman, OK", "Broken Arrow, OK"],
-    "oregon": ["Portland, OR", "Salem, OR", "Eugene, OR", "Gresham, OR", "Bend, OR"],
-    "pennsylvania": ["Philadelphia, PA", "Pittsburgh, PA", "Allentown, PA", "Erie, PA", "Reading, PA", "Harrisburg, PA"],
+    "oregon": ["Portland, OR", "Salem, OR", "Eugene, OR", "Gresham, OR", "Beaverton, OR", "Bend, OR"],
+    "pennsylvania": ["Philadelphia, PA", "Pittsburgh, PA", "Allentown, PA", "Erie, PA", "Reading, PA", "King of Prussia, PA"],
     "rhode island": ["Providence, RI", "Warwick, RI", "Cranston, RI"],
-    "south carolina": ["Charleston, SC", "Columbia, SC", "North Charleston, SC", "Mount Pleasant, SC", "Greenville, SC"],
-    "south dakota": ["Sioux Falls, SD", "Rapid City, SD", "Aberdeen, SD"],
-    "tennessee": ["Nashville, TN", "Memphis, TN", "Knoxville, TN", "Chattanooga, TN", "Clarksville, TN"],
-    "texas": ["Houston, TX", "San Antonio, TX", "Dallas, TX", "Austin, TX", "Fort Worth, TX", "El Paso, TX", "Arlington, TX", "Plano, TX", "Frisco, TX"],
-    "utah": ["Salt Lake City, UT", "West Valley City, UT", "Provo, UT", "West Jordan, UT", "Orem, UT"],
-    "vermont": ["Burlington, VT", "South Burlington, VT", "Rutland, VT"],
-    "virginia": ["Virginia Beach, VA", "Norfolk, VA", "Chesapeake, VA", "Richmond, VA", "Arlington, VA", "Alexandria, VA"],
-    "washington": ["Seattle, WA", "Spokane, WA", "Tacoma, WA", "Vancouver, WA", "Bellevue, WA"],
+    "south carolina": ["Charleston, SC", "Columbia, SC", "North Charleston, SC", "Greenville, SC", "Myrtle Beach, SC"],
+    "south dakota": ["Sioux Falls, SD", "Rapid City, SD"],
+    "tennessee": ["Nashville, TN", "Memphis, TN", "Knoxville, TN", "Chattanooga, TN", "Franklin, TN"],
+    "texas": [
+        "Houston, TX", "San Antonio, TX", "Dallas, TX", "Austin, TX", "Fort Worth, TX",
+        "El Paso, TX", "Arlington, TX", "Plano, TX", "Irving, TX", "Frisco, TX", "McKinney, TX", "The Woodlands, TX"
+    ],
+    "utah": ["Salt Lake City, UT", "West Valley City, UT", "Provo, UT", "Orem, UT", "Sandy, UT", "Lehi, UT"],
+    "vermont": ["Burlington, VT", "South Burlington, VT"],
+    "virginia": ["Virginia Beach, VA", "Norfolk, VA", "Chesapeake, VA", "Richmond, VA", "Arlington, VA", "Alexandria, VA", "Tysons, VA"],
+    "washington": ["Seattle, WA", "Spokane, WA", "Tacoma, WA", "Vancouver, WA", "Bellevue, WA", "Redmond, WA"],
     "west virginia": ["Charleston, WV", "Huntington, WV", "Morgantown, WV"],
     "wisconsin": ["Milwaukee, WI", "Madison, WI", "Green Bay, WI", "Kenosha, WI"],
-    "wyoming": ["Cheyenne, WY", "Casper, WY", "Laramie, WY"]
+    "wyoming": ["Cheyenne, WY", "Casper, WY"],
+    "district of columbia": ["Washington, DC"]
 }
 
 DEFAULT_TOP_HUBS = [
     "New York, NY", "Los Angeles, CA", "Chicago, IL", "Houston, TX", "Phoenix, AZ",
     "Philadelphia, PA", "San Antonio, TX", "San Diego, CA", "Dallas, TX", "Austin, TX",
-    "Jacksonville, FL", "Charlotte, NC", "Seattle, WA", "Denver, CO", "Boston, MA",
-    "Atlanta, GA", "Miami, FL", "Minneapolis, MN", "Detroit, MI", "Nashville, TN"
-]
+    "Jacksonville, FL", "Fort Worth, TX", "Columbus, OH", "Charlotte, NC", "San Francisco, CA",
+    "Indianapolis, IN", "Seattle, WA", "Denver, CO", "Washington, DC", "Boston, MA",
+    "Nashville, TN", "Detroit, MI", "Portland, OR", "Las Vegas, NV", "Miami, FL",
