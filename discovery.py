@@ -226,3 +226,153 @@ def find_place(query: str, region_lbl: str = ""):
         ).json()
         if not hits:
             return None
+                    hit = next(iter(hits))
+        raw_niche = parts.pop(0) if len(parts) == 2 else re.sub(re.escape(region_lbl), "", query, flags=re.I)
+        hit["niche"] = clean_niche_text(raw_niche).lower()
+        return hit
+    except Exception:
+        return None
+
+def stem_word(w: str) -> str:
+    w = w.lower().strip()
+    for suf in ("ations", "ation", "ments", "ment", "ings", "ing", "ers", "ies", "es", "s"):
+        if len(w) > len(suf) + 3 and w.endswith(suf):
+            return w[:-len(suf)]
+    return w
+
+def resolve_osm_tags_dynamically(niche: str) -> list:
+    clean_n = clean_niche_text(niche).lower()
+    matched = list()
+    for key_phrase, tag_pairs in OSM_TAG_MAP.items():
+        if key_phrase in clean_n:
+            matched.extend(tag_pairs)
+    if matched:
+        return list(dict.fromkeys(matched))[:5]
+
+    words = list(w for w in re.findall(r"[a-z]{4,}", clean_n) if w not in ("the", "and", "for", "with"))
+    if not words:
+        return list()
+    taginfo_url = "https://" + "taginfo.openstreetmap.org" + "/api/4/search/by_value"
+    valid_keys = {"office", "craft", "shop", "amenity", "healthcare", "leisure", "tourism", "industrial", "social_facility"}
+    try:
+        res = requests.get(taginfo_url, params={"query": words[0], "rp": 15, "page": 1}, timeout=4).json()
+        for item in res.get("data", list()):
+            k = item.get("key", "")
+            v = item.get("value", "")
+            if k in valid_keys and v and ":" not in v and item.get("count_all", 0) >= 50:
+                matched.append((k, v))
+    except Exception:
+        pass
+    return list(dict.fromkeys(matched))[:5]
+
+def harvest_directory_links(dir_url: str, region_lbl: str) -> dict:
+    extracted = {}
+    try:
+        r = requests.get(
+            dir_url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/127.0.0.0 Safari/537.36"},
+            timeout=4.0
+        )
+        if r.status_code != 200:
+            return extracted
+        soup = BeautifulSoup(r.text, "html.parser")
+        dir_dom = normalize_domain(dir_url)
+        for a in soup.find_all("a", href=True):
+            href = urljoin(dir_url, a["href"].strip())
+            if not href.startswith("http"):
+                continue
+            pw = urlparse(href)
+            dom = normalize_domain(href)
+            if not dom or "." not in dom or dom == dir_dom:
+                continue
+            if dom.endswith((".edu", ".gov", ".dev")) or any(b in dom for b in NON_BIZ):
+                continue
+            label = a.get_text(" ", strip=True)
+            if len(label) < 2 or len(label) > 65 or any(bw in label.lower() for bw in ("read more", "visit", "website", "learn more", "click", "privacy", "terms", "contact")):
+                label = dom.split(".").pop(0).replace("-", " ").title()
+            extracted[dom] = dict([
+                ("Business Name", label), ("Location", region_lbl),
+                ("Website", f"{pw.scheme}://{pw.netloc}"),
+                ("Seed Phone", ""), ("Seed Email", ""),
+                ("Seed FB", ""), ("Seed IG", ""), ("Seed LI", ""), ("Leaders", list())
+            ])
+            if len(extracted) >= 35:
+                break
+    except Exception:
+        pass
+    return extracted
+
+def search_overture(place: dict):
+    if not place or "boundingbox" not in place:
+        return {}
+    word = place.get("niche", "").strip()
+    if not word:
+        return {}
+
+    tokens = list(w for w in re.findall(r"[a-z]{4,}", word) if w not in ("the", "and", "for", "with"))
+    if not tokens:
+        return {}
+    stems = list(dict.fromkeys(stem_word(t) for t in tokens))
+    t1 = f"%{stems[0]}%"
+    t2 = f"%{stems[1]}%" if len(stems) > 1 else t1
+    want_chamber = "chamber" in word
+
+    south, north, west, east = (float(v) for v in place["boundingbox"])
+    if abs(north - south) < 0.30:
+        south -= 0.25
+        north += 0.25
+        west -= 0.25
+        east += 0.25
+
+    address = place.get("address", {})
+    region = ""
+    if address.get("country_code") == "us" and place.get("addresstype") == "state":
+        region = address.get("ISO3166-2-lvl4", "").split("-").pop()
+
+    ov_path = get_latest_overture_path()
+    try:
+        import duckdb
+        con = duckdb.connect()
+        con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
+        con.execute("SET memory_limit='650MB'; SET threads=4;")
+        q_parts = (
+            "SELECT id, names.primary, addresses[1].freeform, addresses[1].locality, ",
+            "addresses[1].region, websites[1], phones[1], emails[1], socials ",
+            f"FROM read_parquet('{ov_path}') ",
+            "WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ? ",
+            "AND (taxonomy.primary ILIKE ? OR taxonomy.primary ILIKE ? OR basic_category ILIKE ? ",
+            "OR basic_category ILIKE ? OR names.primary ILIKE ? OR names.primary ILIKE ?)"
+        )
+        sql = "".join(q_parts)
+        args = list((west, east, south, north, t1, t2, t1, t2, t1, t2))
+        if region:
+            sql = sql + " AND addresses[1].region = ?"
+            args.append(region)
+        rows = con.execute(sql + " LIMIT 4000", args).fetchall()
+    except Exception:
+        return {}
+
+    leads = {}
+    for pid, name, street, city, reg, site, phone, email, socials in rows:
+        if not name:
+            continue
+        if not want_chamber and "chamber of commerce" in name.lower():
+            continue
+        site = (site or "").strip()
+        if site and not site.startswith("http"):
+            site = "https://" + site
+        dom = normalize_domain(site)
+        if dom and any(b in dom for b in NON_BIZ):
+            continue
+        s_list = list(socials) if socials is not None else list()
+        fb = next((clean_social_url(u, "FB") for u in s_list if "facebook" in u.lower() or "fb.com" in u.lower()), "")
+        ig = next((clean_social_url(u, "IG") for u in s_list if "instagram" in u.lower()), "")
+        li = next((clean_social_url(u, "LI") for u in s_list if "linkedin" in u.lower()), "")
+        key = dom or f"ov_{pid}"
+        leads[key] = dict([
+            ("Business Name", name.strip()), ("Location", ", ".join(x for x in (street, city, reg) if x)),
+            ("Website", site), ("Seed Phone", phone or ""), ("Seed Email", email or ""),
+            ("Seed FB", fb), ("Seed IG", ig), ("Seed LI", li), ("Leaders", list())
+        ])
+    return leads
+
