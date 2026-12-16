@@ -242,7 +242,7 @@ def enrich_lead(lead: dict, use_social_fallback: bool = True):
     txt, html = "", ""
     json_emails = list()
     json_phones = list()
-        soc = dict([
+    soc = dict([
         ("LI", clean_social_url(lead.get("Seed LI", ""), "LI")),
         ("FB", clean_social_url(lead.get("Seed FB", ""), "FB")),
         ("IG", clean_social_url(lead.get("Seed IG", ""), "IG")),
