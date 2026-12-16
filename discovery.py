@@ -425,7 +425,94 @@ def search_live_web(niche: str, terms: list, hubs: list, has_loc: bool, region_l
                                     ("Seed Email", seed_em), ("Seed FB", ""), ("Seed IG", clean_ig),
                                     ("Seed LI", ""), ("Leaders", list())
                                 ])
-                    elif dom and "." in dom and not any(b in dom for b in NON_BIZ):
+                   elif dom and "." in dom and not any(b in dom for b in NON_BIZ):
                         out[dom] = dict([
+                            ("Business Name", ct if 2 <= len(ct) <= 65 else dom.split(".").pop(0).replace("-", " ").title()),
+                            ("Location", region_lbl), ("Website", f"{pw.scheme}://{pw.netloc}"),
+                            ("Seed Phone", seed_ph), ("Seed Email", seed_em),
+                            ("Seed FB", ""), ("Seed IG", ""), ("Seed LI", ""), ("Leaders", list())
+                        ])
+        except Exception:
+            pass
+        return out
+
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        for fut in as_completed(list(ex.submit(worker, q) for q in unique_qs[:42])):
+            for k, v in fut.result().items():
+                if k not in leads:
+                    leads[k] = v
+                else:
+                    for f in ("Website", "Seed Phone", "Seed Email", "Seed FB", "Seed IG", "Seed LI"):
+                        if v.get(f) and not leads[k].get(f):
+                            leads[k][f] = v[f]
+                    if v.get("Leaders"):
+                        leads[k]["Leaders"].extend(v["Leaders"])
+    return leads
+
+def search_osm(niche: str, hubs: list):
+    leads = {}
+    clean_n = clean_niche_text(niche).lower()
+    kws = list(w for w in re.findall(r"[a-z]{3,}", clean_n) if w not in ("the", "and", "for"))
+    matched_tags = list()
+    for key_phrase, tag_pairs in OSM_TAG_MAP.items():
+        if key_phrase in clean_n:
+            matched_tags.extend(tag_pairs)
+    matched_tags = list(dict.fromkeys(matched_tags))
+
+    def worker(idx_hub):
+        idx, hub = idx_hub
+        out = {}
+        try:
+            city = hub.split(",").pop(0).strip()
+            geo = requests.get(
+                METEO_URL,
+                params={"name": city, "count": 1, "language": "en", "format": "json"},
+                timeout=4
+            ).json()
+            results_list = geo.get("results") or list()
+            if not results_list:
+                return out
+            first_geo = next(iter(results_list))
+            lat, lon = first_geo["latitude"], first_geo["longitude"]
+
+            if matched_tags:
+                tag_clauses = "".join(f'nwr["{k}"="{v}"](around:45000,{lat},{lon});' for k, v in matched_tags[:4])
+            elif kws:
+                tag_clauses = f'nwr["name"~"{re.escape(kws[0])}",i](around:45000,{lat},{lon});'
+            else:
+                return out
+
+            oq = f"[out:json][timeout:18];({tag_clauses});out center 1000;"
+            res = requests.post(OVERPASS_URLS[idx % 2], data={"data": oq}, timeout=18).json()
+            for el in res.get("elements", list()):
+                t = el.get("tags", {})
+                name = t.get("name", "").strip()
+                if not name:
+                    continue
+                site = t.get("website") or t.get("contact:website") or t.get("url") or ""
+                if site and not site.startswith("http"):
+                    site = "https://" + site
+                dom = normalize_domain(site)
+                if dom and any(b in dom for b in NON_BIZ):
+                    continue
+                addr = ", ".join(x for x in (t.get("addr:street"), t.get("addr:city") or city, t.get("addr:state")) if x)
+                out[dom or f"osm_{el.get('id')}"] = dict([
+                    ("Business Name", name), ("Location", addr or hub), ("Website", site),
+                    ("Seed Phone", t.get("phone") or t.get("contact:phone") or ""),
+                    ("Seed Email", t.get("email") or t.get("contact:email") or ""),
+                    ("Seed FB", clean_social_url(t.get("contact:facebook") or t.get("facebook") or "", "FB")),
+                    ("Seed IG", clean_social_url(t.get("contact:instagram") or t.get("instagram") or "", "IG")),
+                    ("Seed LI", clean_social_url(t.get("contact:linkedin") or t.get("linkedin") or "", "LI")),
+                    ("Leaders", list())
+                ])
+        except Exception:
+            pass
+        return out
+
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        for fut in as_completed(list(ex.submit(worker, (i, h)) for i, h in enumerate(hubs[:20]))):
+            leads.update(fut.result())
+    return leads
+
 
 
