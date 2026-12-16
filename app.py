@@ -81,7 +81,7 @@ if not st.session_state.authenticated:
         with st.form("login_form", clear_on_submit=False):
             u_in = st.text_input("Username", placeholder="Enter your username")
             p_in = st.text_input("Password", type="password", placeholder="Enter your password")
-            if st.form_submit_button("🔐 Sign In", type="primary", use_container_width=True):
+            if st.form_submit_button("🔐 Sign In", type="primary", width="stretch"):
                 uc = u_in.strip().lower()
                 if uc in USERS_DB and USERS_DB[uc] == p_in:
                     st.session_state.authenticated = True
@@ -96,14 +96,14 @@ APPS_SCRIPT_CODE = r"""function doPost(e) {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
   var payload = JSON.parse(e.postData.contents);
   var leads = payload.leads || [];
-  var headers = ["Timestamp", "Added By", "Search Query", "Business Name", "Location", "Website", "Phone Number", "Alt Phone", "Public Email", "Alt Email", "Company LinkedIn", "Facebook", "Instagram", "Threads"];
+  var headers = ["Timestamp", "Added By", "Search Query", "Business Name", "Location", "Website", "Phone Number", "Alt Phone", "Public Email", "Alt Email", "Primary Decision-Maker", "Role / Responsibility", "Company LinkedIn", "Facebook", "Instagram", "Threads"];
   if (sheet.getLastRow() === 0) { sheet.appendRow(headers); }
   var lastRow = sheet.getLastRow();
   var existingKeys = {};
   if (lastRow > 1) {
     var existingData = sheet.getRange(2, 4, lastRow - 1, 3).getValues();
     for (var i = 0; i < existingData.length; i++) {
-      var k = (String(existingData[i].slice(2, 3)) || String(existingData[i].slice(0, 1))).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+      var k = (String(existingData[i][2]) || String(existingData[i][0])).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
       if (k && k !== "not listed") existingKeys[k] = true;
     }
   }
@@ -113,7 +113,7 @@ APPS_SCRIPT_CODE = r"""function doPost(e) {
     var r = leads[j];
     var key = (String(r["Website"]) || String(r["Business Name"])).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
     if (key && !existingKeys[key]) {
-      sheet.appendRow([now, payload.user || "", payload.query || "", r["Business Name"], r["Location"], r["Website"], r["Phone Number"], r["Alt Phone"], r["Public Email"], r["Alt Email"], r["Company LinkedIn"], r["Facebook"], r["Instagram"], r["Threads"]]);
+      sheet.appendRow([now, payload.user || "", payload.query || "", r["Business Name"], r["Location"], r["Website"], r["Phone Number"], r["Alt Phone"], r["Public Email"], r["Alt Email"], r["Primary Decision-Maker"], r["Role / Responsibility"], r["Company LinkedIn"], r["Facebook"], r["Instagram"], r["Threads"]]);
       existingKeys[key] = true;
       added++;
     }
@@ -139,7 +139,7 @@ def sync_leads_to_google_sheets(df_to_sync: pd.DataFrame, query_text: str, user_
 
 with st.sidebar:
     st.markdown(f"**👤 Signed in as:** `{st.session_state.current_user}`")
-    if st.button("🚪 Logout", key="sidebar_logout_btn", use_container_width=True):
+    if st.button("🚪 Logout", key="sidebar_logout_btn", width="stretch"):
         st.session_state.authenticated = False
         st.session_state.current_user = ""
         st.session_state.leads_df = pd.DataFrame()
@@ -161,29 +161,34 @@ with title_col:
     hero()
 with logout_col:
     st.markdown("<div style='height: 18px;'></div>", unsafe_allow_html=True)
-    if st.button("🚪 Logout", key="top_logout_btn", use_container_width=True):
+    if st.button("🚪 Logout", key="top_logout_btn", width="stretch"):
         st.session_state.authenticated = False
         st.session_state.current_user = ""
         st.session_state.leads_df = pd.DataFrame()
         st.rerun()
 
-
-col1, col2, col3 = st.columns((3.2, 1.5, 1.3))
+col1, col2, col3, col4 = st.columns((2.6, 1.3, 1.3, 1.1))
 with col1:
     query = st.text_input(
         "Search keyword or niche",
-        placeholder='e.g. "digital marketing agency in Texas", "dental clinic", "roofing in Florida"',
+        placeholder='e.g. "home health", "roofing", "mental health", "executive coach"',
         label_visibility="collapsed"
     )
 with col2:
+    city_input = st.text_input(
+        "City / Metro (Optional)",
+        placeholder='City (e.g. "Houston", "Islamabad")',
+        label_visibility="collapsed"
+    )
+with col3:
     state_options = list(("All U.S. States (Nationwide)",)) + list(f"{k.title()} ({v})" for k, v in US_STATES_MAP.items())
     state_choice = st.selectbox("State / Region", state_options, label_visibility="collapsed")
-with col3:
+with col4:
     volume_choices = (100, 250, 500, 1000, 2000)
     max_leads = st.selectbox(
         "Target Volume",
         volume_choices,
-        index=1,
+        index=2,
         format_func=lambda x: f"Up to {x:,} Leads",
         label_visibility="collapsed"
     )
@@ -197,156 +202,25 @@ with f2:
 with f3:
     require_email = st.checkbox("📧 Must have Public Email", value=False)
 with f4:
-    deep_social_search = st.checkbox("🔍 Deep Social Lookup (+30% socials)", value=True)
+    deep_social_search = st.checkbox("🔍 Deep Social & Web Enrichment", value=True)
 
-search_clicked = st.button("🚀 Search Businesses", type="primary", use_container_width=True)
+search_clicked = st.button("🚀 Search Businesses", type="primary", width="stretch")
 
 if search_clicked and (query.strip() or sector_choice != "All / Single Keyword Search"):
     start_time = time.time()
     st.session_state.last_sync_summary = None
     st.session_state.leads_df = pd.DataFrame()
 
-    niche, terms, hubs, region_lbl, st_code, has_loc = parse_query(query, sector_choice, state_choice)
+    niche, terms, hubs, region_lbl, st_code, has_loc = parse_query(query, sector_choice, state_choice, city_input)
 
     status_line = st.empty()
     progress_bar = st.progress(0)
     live_preview = st.empty()
 
     status_line.markdown(
-        f"⚡ **Step 1/2:** Querying 5 live indexes across **{len(hubs)} hubs** for **{niche}** in **{region_lbl}**..."
+        f"⚡ **Step 1/2:** Querying global & federal indexes across **{len(hubs)} hubs** for **{niche}** in **{region_lbl}**..."
     )
 
     discovered = discover_all_businesses(niche, terms, hubs, has_loc, region_lbl)
     all_records = list(discovered.values())
-
-    scored = sorted(
-        all_records,
-        key=lambda r: (
-            bool(r.get("Website")),
-            bool(r.get("Seed LI") or r.get("Seed FB") or r.get("Seed IG")),
-            bool(r.get("Seed Email") or r.get("Seed Phone"))
-        ),
-        reverse=True
-    )
-    scan_cap = min(len(scored), max(max_leads, 1200) if (require_social or require_email) else max_leads)
-    target_list = scored[:scan_cap]
-
-    if not target_list:
-        progress_bar.empty()
-        status_line.error("No businesses found for that query. Try a broader niche or select a specific state.")
-    else:
-        status_line.markdown(
-            f"🔥 **Step 2/2:** Found **{len(all_records):,}** businesses in **{time.time() - start_time:.1f}s**! "
-            f"Deep-crawling **{len(target_list):,}** profiles for emails & exact LinkedIn / Facebook / Instagram links..."
-        )
-        enriched = list()
-        workers = 45 if deep_social_search else 80
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = {executor.submit(enrich_lead, item, deep_social_search): item for item in target_list}
-            total = len(target_list)
-            for idx, fut in enumerate(as_completed(futures), 1):
-                try:
-                    enriched.append(fut.result())
-                except Exception:
-                    pass
-
-                if idx % 25 == 0 or idx == total:
-                    progress_bar.progress(idx / total)
-                    status_line.markdown(
-                        f"⚡ **Enriching Contacts & Socials:** `{idx:,} / {total:,}` scanned (**{time.time() - start_time:.1f}s**)..."
-                    )
-                    temp_df = pd.DataFrame(enriched)
-                    if require_social and not temp_df.empty:
-                        temp_df = temp_df.loc[temp_df["Has Social"] == True]
-                    if require_email and not temp_df.empty:
-                        temp_df = temp_df.loc[temp_df["Public Email"] != "Not Found"]
-                    if not temp_df.empty:
-                        preview_cols = list(("Business Name", "Location", "Website", "Public Email", "Company LinkedIn", "Facebook", "Instagram"))
-                        live_preview.dataframe(
-                            temp_df.loc[:, preview_cols].head(15),
-                            use_container_width=True,
-                            hide_index=True
-                        )
-
-        elapsed = time.time() - start_time
-        raw_df = pd.DataFrame(enriched)
-        if not raw_df.empty:
-            raw_df = raw_df.sort_values(by=list(("Social Count", "Public Email")), ascending=list((False, True)))
-        st.session_state.leads_df = raw_df
-
-        progress_bar.empty()
-        live_preview.empty()
-        status_line.success(f"✅ **Search Complete in {elapsed:.1f}s!** Scanned **{len(enriched):,}** businesses.")
-
-if not st.session_state.leads_df.empty:
-    raw_df = st.session_state.leads_df
-    df = raw_df.copy()
-
-    def get_dedup_key(row):
-        site = str(row["Website"]).strip().lower()
-        if site and site != "not listed" and site.startswith("http"):
-            return urlparse(site).netloc.replace("www.", "")
-        return re.sub(r"\W+", "", str(row["Business Name"]).lower())
-
-    df["_dedup"] = df.apply(get_dedup_key, axis=1)
-    df = df.drop_duplicates(subset=list(("_dedup",)), keep="first").drop(columns=list(("_dedup",)))
-
-    if require_social:
-        df = df.loc[df["Has Social"] == True]
-    if require_email:
-        df = df.loc[df["Public Email"] != "Not Found"]
-
-    df = df.head(max_leads)
-
-    m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("Unique Businesses", f"{len(df):,}")
-    m2.metric("With Socials (≥1)", f"{len(df.loc[df['Has Social'] == True]):,}")
-    m3.metric("With 2+ Socials", f"{len(df.loc[df['Social Count'] >= 2]):,}")
-    m4.metric("With Public Emails", f"{len(df.loc[df['Public Email'] != 'Not Found']):,}")
-    m5.metric("Total Pool Scanned", f"{len(raw_df):,}")
-
-    search_within = st.text_input("🔎 Instant Filter (company, city, email, or social):", placeholder="Type to filter...")
-    if search_within.strip():
-        mask = df.apply(lambda r: search_within.lower() in " ".join(r.astype(str)).lower(), axis=1)
-        df = df.loc[mask]
-
-    display_cols = list((
-        "Business Name", "Location", "Website", "Phone Number", "Public Email",
-        "Primary Decision-Maker", "Role / Responsibility", "Personal LinkedIn",
-        "Company LinkedIn", "Facebook", "Instagram", "Alt Phone", "Alt Email", "Threads"
-    ))
-
-    c_dl, c_gs = st.columns(2)
-    with c_dl:
-        st.download_button(
-            label=f"📥 Download Verified Leads CSV ({len(df):,} Businesses)",
-            data=df.loc[:, display_cols].to_csv(index=False).encode("utf-8"),
-            file_name="quarry_verified_leads.csv",
-            mime="text/csv",
-            use_container_width=True
-        )
-    with c_gs:
-        if st.button("☁️ Sync Filtered Leads to Google Sheets", use_container_width=True):
-            if not st.session_state.gsheet_webhook.strip():
-                st.error("Open the sidebar (`>`) and paste your Apps Script Web App URL first.")
-            else:
-                res = sync_leads_to_google_sheets(df.loc[:, display_cols], query.strip(), st.session_state.current_user)
-                if res and res.get("ok"):
-                    st.success(f"☁️ Synced **{res['added']:,} new unique leads** to Google Sheets!")
-                else:
-                    st.error(f"Sync failed: {res.get('error') if res else 'Unknown error'}")
-
-    st.dataframe(
-        df.loc[:, display_cols],
-        use_container_width=True,
-        hide_index=True,
-        column_config={
-            "Website": st.column_config.LinkColumn("Website"),
-            "Company LinkedIn": st.column_config.LinkColumn("Company LinkedIn"),
-            "Facebook": st.column_config.LinkColumn("Facebook"),
-            "Instagram": st.column_config.LinkColumn("Instagram"),
-            "Personal LinkedIn": st.column_config.LinkColumn("Personal LinkedIn"),
-            "Threads": st.column_config.LinkColumn("Threads")
-        }
-    )
 
