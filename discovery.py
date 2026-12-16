@@ -425,7 +425,7 @@ def search_live_web(niche: str, terms: list, hubs: list, has_loc: bool, region_l
                                     ("Seed Email", seed_em), ("Seed FB", ""), ("Seed IG", clean_ig),
                                     ("Seed LI", ""), ("Leaders", list())
                                 ])
-                   elif dom and "." in dom and not any(b in dom for b in NON_BIZ):
+                    elif dom and "." in dom and not any(b in dom for b in NON_BIZ):
                         out[dom] = dict([
                             ("Business Name", ct if 2 <= len(ct) <= 65 else dom.split(".").pop(0).replace("-", " ").title()),
                             ("Location", region_lbl), ("Website", f"{pw.scheme}://{pw.netloc}"),
