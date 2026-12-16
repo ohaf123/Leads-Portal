@@ -193,7 +193,7 @@ with f1:
     sector_options = list(("All / Single Keyword Search",)) + list(NAICS_SECTORS.keys())
     sector_choice = st.selectbox("Industry Sector (Optional)", sector_options, label_visibility="collapsed")
 with f2:
-    require_social = st.checkbox("✅ Must have ≥ 1 Social (LI / FB / IG)", value=True)
+    require_social = st.checkbox("✅ Must have ≥ 1 Social (LI / FB / IG)", value=False)
 with f3:
     require_email = st.checkbox("📧 Must have Public Email", value=False)
 with f4:
@@ -312,8 +312,8 @@ if not st.session_state.leads_df.empty:
 
     display_cols = list((
         "Business Name", "Location", "Website", "Phone Number", "Public Email",
-        "Company LinkedIn", "Facebook", "Instagram", "Primary Decision-Maker",
-        "Role / Responsibility", "Personal LinkedIn", "Alt Phone", "Alt Email", "Threads"
+        "Primary Decision-Maker", "Role / Responsibility", "Personal LinkedIn",
+        "Company LinkedIn", "Facebook", "Instagram", "Alt Phone", "Alt Email", "Threads"
     ))
 
     c_dl, c_gs = st.columns(2)
