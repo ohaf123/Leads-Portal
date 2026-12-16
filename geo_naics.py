@@ -136,5 +136,3 @@ DEFAULT_TOP_HUBS = [
     "Jacksonville, FL", "Fort Worth, TX", "Columbus, OH", "Charlotte, NC", "San Francisco, CA",
     "Indianapolis, IN", "Seattle, WA", "Denver, CO", "Washington, DC", "Boston, MA",
     "Nashville, TN", "Detroit, MI", "Portland, OR", "Las Vegas, NV", "Miami, FL",
-    "Atlanta, GA", "Minneapolis, MN", "Tampa, FL", "Orlando, FL", "Raleigh, NC"
-]
