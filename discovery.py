@@ -230,7 +230,7 @@ def search_overture(place: dict):
     address = place.get("address", {})
     region = ""
     if address.get("country_code") == "us" and place.get("addresstype") == "state":
-    region = address.get("ISO3166-2-lvl4", "").split("-").pop()
+       region = address.get("ISO3166-2-lvl4", "").split("-").pop() 
     ov_path = get_latest_overture_path()
     try:
         import duckdb
