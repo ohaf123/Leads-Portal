@@ -226,7 +226,7 @@ def find_place(query: str, region_lbl: str = ""):
         ).json()
         if not hits:
             return None
-                    hit = next(iter(hits))
+        hit = next(iter(hits))
         raw_niche = parts.pop(0) if len(parts) == 2 else re.sub(re.escape(region_lbl), "", query, flags=re.I)
         hit["niche"] = clean_niche_text(raw_niche).lower()
         return hit
